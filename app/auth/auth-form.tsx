@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  startTransition,
   useActionState,
   useEffect,
   useId,
@@ -23,14 +24,25 @@ const focusClass =
 const inputClass = `rounded border border-gray-500 bg-transparent px-3 py-2 placeholder:text-gray-600 aria-invalid:border-red-600 dark:placeholder:text-gray-400 dark:aria-invalid:border-red-400 ${focusClass}`;
 
 export function AuthForm(props: Props) {
-  const [visit, setVisit] = useState(0);
-  const startOver = () => setVisit((n) => n + 1);
+  const [visit, setVisit] = useState({ id: 0, focusEmail: false });
 
   // Next.js는 다른 화면에 다녀와도 이 화면의 상태를 남겨 둔다.
   // 지난 오류나 완료 안내, 입력한 비밀번호가 남지 않게 화면을 떠날 때 비운다.
-  useLayoutEffect(() => startOver, []);
+  useLayoutEffect(
+    () => () => setVisit(({ id }) => ({ id: id + 1, focusEmail: false })),
+    [],
+  );
 
-  return <Fields key={visit} {...props} onStartOver={startOver} />;
+  return (
+    <Fields
+      key={visit.id}
+      {...props}
+      focusEmail={visit.focusEmail}
+      onStartOver={() =>
+        setVisit(({ id }) => ({ id: id + 1, focusEmail: true }))
+      }
+    />
+  );
 }
 
 function Fields({
@@ -39,17 +51,20 @@ function Fields({
   pendingLabel,
   passwordAutoComplete,
   passwordHint,
+  focusEmail,
   onStartOver,
-}: Props & { onStartOver: () => void }) {
+}: Props & { focusEmail: boolean; onStartOver: () => void }) {
   const [state, formAction, pending] = useActionState(action, {
     status: "idle",
   });
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const errorId = useId();
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const sentRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (focusEmail) emailRef.current?.focus();
+  }, [focusEmail]);
 
   // 결과가 나오면 다음에 볼 곳으로 키보드 위치를 옮긴다.
   useEffect(() => {
@@ -91,7 +106,10 @@ function Fields({
     <form
       action={formAction}
       onSubmit={(event) => {
-        if (pending) event.preventDefault();
+        // action에 맡기면 제출한 뒤 칸이 비워진다. 입력한 값이 남게 직접 보낸다.
+        event.preventDefault();
+        const formData = new FormData(event.currentTarget);
+        if (!pending) startTransition(() => formAction(formData));
       }}
       noValidate
       className="flex flex-col gap-4"
@@ -104,8 +122,6 @@ function Fields({
           type="email"
           autoComplete="email"
           placeholder="ex. email@name.com"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
           aria-invalid={emailInvalid}
           aria-describedby={emailInvalid ? errorId : undefined}
           className={inputClass}
@@ -118,8 +134,6 @@ function Fields({
           name="password"
           type="password"
           autoComplete={passwordAutoComplete}
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
           aria-invalid={passwordInvalid}
           aria-describedby={passwordInvalid ? errorId : undefined}
           className={inputClass}
