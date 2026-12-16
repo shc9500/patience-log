@@ -49,7 +49,11 @@ export async function signup(
   const { error } = await supabase.auth.signUp({
     email,
     password,
-    options: origin ? { emailRedirectTo: `${origin}/auth/confirm` } : undefined,
+    options: {
+      ...(origin && { emailRedirectTo: `${origin}/auth/confirm` }),
+      // 계정이 생길 때 DB가 이 값을 읽어 동의 여부를 남긴다(create_profile_on_signup).
+      data: { allow_operator_view: formData.get("allowOperatorView") === "on" },
+    },
   });
 
   if (error) {

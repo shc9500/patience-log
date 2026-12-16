@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import type { AuthState } from "./actions";
 
@@ -17,10 +18,13 @@ type Props = {
   pendingLabel: string;
   passwordAutoComplete: "new-password" | "current-password";
   passwordHint?: string;
+  // 버튼 바로 위에 더 보여 줄 것. 여기 있는 입력 칸도 함께 보내진다.
+  children?: ReactNode;
 };
 
 const focusClass =
   "outline-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2";
+const errorClass = "text-red-600 empty:hidden dark:text-red-400";
 const inputClass = `rounded border border-gray-500 bg-transparent px-3 py-2 placeholder:text-gray-600 aria-invalid:border-red-600 dark:placeholder:text-gray-400 dark:aria-invalid:border-red-400 ${focusClass}`;
 
 export function AuthForm(props: Props) {
@@ -51,6 +55,7 @@ function Fields({
   pendingLabel,
   passwordAutoComplete,
   passwordHint,
+  children,
   focusEmail,
   onStartOver,
 }: Props & { focusEmail: boolean; onStartOver: () => void }) {
@@ -85,6 +90,10 @@ function Fields({
           로그인돼요.
         </p>
         <p>이미 가입한 이메일이면 메일이 오지 않아요. 로그인해 주세요.</p>
+        <p>
+          전에 가입하다가 멈춘 이메일이면 그때 정한 비밀번호와 동의가 그대로
+          적용돼요
+        </p>
         <button
           type="button"
           onClick={onStartOver}
@@ -140,12 +149,21 @@ function Fields({
         />
         {passwordHint && <span className="text-sm">{passwordHint}</span>}
       </label>
-      <p
-        id={errorId}
-        role="alert"
-        className="text-red-600 empty:hidden dark:text-red-400"
+      <p id={errorId} role="alert" className={errorClass}>
+        {hasError && state.field ? state.message : null}
+      </p>
+      {/* 보내는 동안 동의를 바꾸면 화면과 저장된 값이 달라진다. 그동안은 누르지 못하게 한다. */}
+      <div
+        className="contents"
+        onClickCapture={(event) => {
+          if (pending) event.preventDefault();
+        }}
       >
-        {hasError ? state.message : null}
+        {children}
+      </div>
+      {/* 칸과 상관없는 오류는 누른 자리에서 보이게 버튼 바로 위에 둔다. */}
+      <p role="alert" className={errorClass}>
+        {hasError && !state.field ? state.message : null}
       </p>
       {/* disabled로 막으면 키보드 위치를 잃어서, 모양만 바꾸고 제출은 onSubmit에서 막는다. */}
       <button
