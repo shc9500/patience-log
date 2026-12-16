@@ -5,10 +5,11 @@ import { useLayoutEffect, useRef, useState, useTransition } from "react";
 
 export function RetryButton({
   label = "다시 시도",
-  onDone,
+  onRetry,
 }: {
   label?: string;
-  onDone?: () => void;
+  // 없으면 화면 전체를 새로 불러온다.
+  onRetry?: () => Promise<void>;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -30,10 +31,7 @@ export function RetryButton({
     // 인터넷이 끊긴 채 새로 불러오면 앱 대신 브라우저 오류 화면이 나온다.
     setOffline(!navigator.onLine);
     if (!navigator.onLine) return;
-    startTransition(() => {
-      router.refresh();
-      onDone?.();
-    });
+    startTransition(() => (onRetry ? onRetry() : router.refresh()));
   }
 
   return (
