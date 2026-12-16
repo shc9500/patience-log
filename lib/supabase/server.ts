@@ -12,6 +12,9 @@ export async function createClient() {
 
   return createServerClient(url, key, {
     cookieOptions,
+    // 메일을 두 번 요청해도 먼저 온 링크가 막히지 않게, 본인 확인 값을 요청마다 따로 둔다.
+    // 메일 링크에 번호(sb_flow_id)가 붙어 오고, 링크를 받는 쪽에서 그 번호를 함께 넘긴다.
+    auth: { experimental: { appendPkceFlowIdToRedirects: true } },
     cookies: {
       getAll() {
         return cookieStore.getAll();

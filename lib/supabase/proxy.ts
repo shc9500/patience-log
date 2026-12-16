@@ -3,7 +3,14 @@ import { NextResponse, type NextRequest } from "next/server";
 import { cookieOptions, getSupabaseConfig } from "./config";
 
 // 로그인하지 않아도 열 수 있는 주소. 여기에 없는 주소는 모두 로그인이 필요하다.
-const PUBLIC_PATHS = ["/login", "/signup", "/auth/confirm"];
+const PUBLIC_PATHS = [
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/reset-password",
+  "/auth/confirm",
+  "/auth/reset",
+];
 
 function copySession(from: NextResponse, to: NextResponse) {
   from.cookies.getAll().forEach((cookie) => to.cookies.set(cookie));

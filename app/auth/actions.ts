@@ -1,26 +1,40 @@
 "use server";
 
+import { isAuthSessionMissingError } from "@supabase/supabase-js";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getRecoveringUser } from "./recovery";
 
 export type AuthState = {
   status: "idle" | "error" | "sent";
   message?: string;
   // 어느 칸을 고치면 되는지. 입력과 상관없는 오류면 비워 둔다.
   field?: "email" | "password" | "both";
-  // 완료 안내에 보여 줄 이메일
+  // 메일을 보낸 주소
   email?: string;
 };
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 8;
+// Supabase가 받는 가장 긴 비밀번호. 한글은 한 글자가 3바이트다.
+const MAX_PASSWORD_BYTES = 72;
 
 function readForm(formData: FormData) {
   return {
     email: String(formData.get("email") ?? "").trim(),
     password: String(formData.get("password") ?? ""),
   };
+}
+
+function checkNewPassword(password: string): AuthState | null {
+  const message =
+    password.length < MIN_PASSWORD_LENGTH
+      ? `비밀번호를 ${MIN_PASSWORD_LENGTH}자 이상 입력해 주세요`
+      : Buffer.byteLength(password) > MAX_PASSWORD_BYTES
+        ? "더 짧은 비밀번호를 입력해 주세요"
+        : null;
+  return message ? { status: "error", field: "password", message } : null;
 }
 
 export async function signup(
@@ -36,13 +50,8 @@ export async function signup(
       message: "이메일 주소를 다시 확인해 주세요",
     };
   }
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    return {
-      status: "error",
-      field: "password",
-      message: `비밀번호를 ${MIN_PASSWORD_LENGTH}자 이상 입력해 주세요`,
-    };
-  }
+  const passwordError = checkNewPassword(password);
+  if (passwordError) return passwordError;
 
   const origin = (await headers()).get("origin");
   const supabase = await createClient();
@@ -142,6 +151,117 @@ export async function login(
   }
 
   redirect("/");
+}
+
+export async function requestPasswordReset(
+  _prev: AuthState,
+  formData: FormData,
+): Promise<AuthState> {
+  const { email } = readForm(formData);
+
+  if (!EMAIL_PATTERN.test(email)) {
+    return {
+      status: "error",
+      field: "email",
+      message: "이메일 주소를 다시 확인해 주세요",
+    };
+  }
+
+  const origin = (await headers()).get("origin");
+  const supabase = await createClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(
+    email,
+    origin ? { redirectTo: `${origin}/auth/reset` } : undefined,
+  );
+
+  if (error) {
+    console.error("password reset failed", error.code, error.status);
+    switch (error.code) {
+      case "email_address_invalid":
+        return {
+          status: "error",
+          field: "email",
+          message: "이메일 주소를 다시 확인해 주세요",
+        };
+      // 이 두 오류는 가입한 이메일일 때만 나온다. 오류로 보여 주면 누가 가입했는지 알 수 있게 된다.
+      case "over_email_send_rate_limit":
+      case "email_address_not_authorized":
+        break;
+      case "over_request_rate_limit":
+        return {
+          status: "error",
+          message: "요청이 많아 메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요.",
+        };
+      default:
+        return {
+          status: "error",
+          message: "메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요.",
+        };
+    }
+  }
+
+  return { status: "sent", email };
+}
+
+// accountId는 화면에 보여 준 계정이다.
+export async function resetPassword(
+  accountId: string,
+  _prev: AuthState,
+  formData: FormData,
+): Promise<AuthState> {
+  const { password } = readForm(formData);
+
+  const passwordError = checkNewPassword(password);
+  if (passwordError) return passwordError;
+
+  const expired = "/reset-password?notice=link-expired";
+  const user = await getRecoveringUser();
+  if (!user) redirect(expired);
+  // 화면을 열어 둔 사이 다른 탭에서 다른 계정의 링크를 열었다. 그 계정의 비밀번호를 바꾸면 안 된다.
+  if (user.id !== accountId) {
+    return {
+      status: "error",
+      message:
+        "다른 계정의 링크를 열어서 비밀번호를 바꾸지 않았어요. 메일을 다시 받아 주세요.",
+    };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.updateUser({ password });
+
+  // 화면을 열어 둔 사이 로그인이 끊겼다.
+  if (isAuthSessionMissingError(error)) redirect(expired);
+  if (error) {
+    switch (error.code) {
+      case "same_password":
+        return {
+          status: "error",
+          field: "password",
+          message: "지금 비밀번호와 다른 비밀번호를 입력해 주세요",
+        };
+      case "weak_password":
+        return {
+          status: "error",
+          field: "password",
+          message: "더 길거나 복잡한 비밀번호를 입력해 주세요",
+        };
+      default:
+        console.error("password update failed", error.code, error.status);
+        return {
+          status: "error",
+          message: "비밀번호를 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.",
+        };
+    }
+  }
+
+  // 링크로 들어온 로그인이 남아 있으면 한동안 또 바꿀 수 있다. 새 비밀번호로 다시 로그인해 바꿔 놓는다.
+  const { error: loginError } = await supabase.auth.signInWithPassword({
+    email: user.email ?? "",
+    password,
+  });
+  if (loginError) await supabase.auth.signOut({ scope: "local" });
+
+  redirect("/reset-password?notice=done");
 }
 
 export async function logout() {

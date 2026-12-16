@@ -14,7 +14,9 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const { error } = await supabase.auth.exchangeCodeForSession(code);
+  const { error } = await supabase.auth.exchangeCodeForSession(code, {
+    flowId: request.nextUrl.searchParams.get("sb_flow_id") ?? undefined,
+  });
 
   if (error) {
     // 가입한 곳과 다른 브라우저에서 열면 인증은 끝났지만 자동 로그인은 되지 않는다.

@@ -37,6 +37,9 @@ export default function LoginPage({ searchParams }: PageProps<"/login">) {
         pendingLabel="로그인하고 있어요"
         passwordAutoComplete="current-password"
       />
+      <Link href="/forgot-password" className="self-start underline outline-blue-600 hover:text-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 active:text-blue-900 dark:hover:text-blue-400 dark:active:text-blue-200">
+        비밀번호를 잊었어요
+      </Link>
       <p>
         처음인가요?{" "}
         <Link href="/signup" className="underline outline-blue-600 hover:text-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 active:text-blue-900 dark:hover:text-blue-400 dark:active:text-blue-200">

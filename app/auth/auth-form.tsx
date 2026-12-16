@@ -16,8 +16,15 @@ type Props = {
   action: (state: AuthState, formData: FormData) => Promise<AuthState>;
   submitLabel: string;
   pendingLabel: string;
-  passwordAutoComplete: "new-password" | "current-password";
+  // 하나만 쓰면 다른 칸은 보여 주지 않는다.
+  fields?: "email" | "password";
+  passwordLabel?: string;
+  passwordAutoComplete?: "new-password" | "current-password";
   passwordHint?: string;
+  // 이메일 칸이 없을 때 누구의 비밀번호인지 보여 준다.
+  accountEmail?: string;
+  // 메일을 보낸 뒤 양식 대신 보여 줄 안내. mailGuide는 받는 이메일 바로 뒤에 이어진다.
+  done?: { title: string; mailGuide: string; more: ReactNode };
   // 버튼 바로 위에 더 보여 줄 것. 여기 있는 입력 칸도 함께 보내진다.
   children?: ReactNode;
 };
@@ -53,8 +60,12 @@ function Fields({
   action,
   submitLabel,
   pendingLabel,
+  fields,
+  passwordLabel = "비밀번호",
   passwordAutoComplete,
   passwordHint,
+  accountEmail,
+  done,
   children,
   focusEmail,
   onStartOver,
@@ -82,18 +93,13 @@ function Fields({
     return (
       <div className="flex flex-col items-start gap-2">
         <p ref={sentRef} tabIndex={-1} className="font-bold outline-none">
-          메일을 확인해 주세요
+          {done?.title}
         </p>
         <p>
-          <span className="[overflow-wrap:anywhere]">{state.email}</span>로 보낸
-          메일에서 링크를 눌러 주세요. 지금 쓰는 브라우저에서 열어야 바로
-          로그인돼요.
+          <span className="[overflow-wrap:anywhere]">{state.email}</span>
+          {done?.mailGuide}
         </p>
-        <p>이미 가입한 이메일이면 메일이 오지 않아요. 로그인해 주세요.</p>
-        <p>
-          전에 가입하다가 멈춘 이메일이면 그때 정한 비밀번호와 동의가 그대로
-          적용돼요
-        </p>
+        {done?.more}
         <button
           type="button"
           onClick={onStartOver}
@@ -123,32 +129,49 @@ function Fields({
       noValidate
       className="flex flex-col gap-4"
     >
-      <label className="flex flex-col gap-1">
-        이메일
-        <input
-          ref={emailRef}
-          name="email"
-          type="email"
-          autoComplete="email"
-          placeholder="ex. email@name.com"
-          aria-invalid={emailInvalid}
-          aria-describedby={emailInvalid ? errorId : undefined}
-          className={inputClass}
-        />
-      </label>
-      <label className="flex flex-col gap-1">
-        비밀번호
-        <input
-          ref={passwordRef}
-          name="password"
-          type="password"
-          autoComplete={passwordAutoComplete}
-          aria-invalid={passwordInvalid}
-          aria-describedby={passwordInvalid ? errorId : undefined}
-          className={inputClass}
-        />
-        {passwordHint && <span className="text-sm">{passwordHint}</span>}
-      </label>
+      {accountEmail && (
+        <>
+          <p className="[overflow-wrap:anywhere]">{accountEmail}</p>
+          {/* 비밀번호 관리 앱이 어느 계정의 비밀번호인지 알 수 있게 한다. */}
+          <input
+            type="email"
+            autoComplete="username"
+            value={accountEmail}
+            readOnly
+            hidden
+          />
+        </>
+      )}
+      {fields !== "password" && (
+        <label className="flex flex-col gap-1">
+          이메일
+          <input
+            ref={emailRef}
+            name="email"
+            type="email"
+            autoComplete="email"
+            placeholder="ex. email@name.com"
+            aria-invalid={emailInvalid}
+            aria-describedby={emailInvalid ? errorId : undefined}
+            className={inputClass}
+          />
+        </label>
+      )}
+      {fields !== "email" && (
+        <label className="flex flex-col gap-1">
+          {passwordLabel}
+          <input
+            ref={passwordRef}
+            name="password"
+            type="password"
+            autoComplete={passwordAutoComplete}
+            aria-invalid={passwordInvalid}
+            aria-describedby={passwordInvalid ? errorId : undefined}
+            className={inputClass}
+          />
+          {passwordHint && <span className="text-sm">{passwordHint}</span>}
+        </label>
+      )}
       <p id={errorId} role="alert" className={errorClass}>
         {hasError && state.field ? state.message : null}
       </p>
