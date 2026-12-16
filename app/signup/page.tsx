@@ -62,19 +62,15 @@ export default function SignupPage() {
         submitLabel="가입하기"
         pendingLabel="가입하고 있어요"
         passwordAutoComplete="new-password"
-        passwordHint="8자 이상"
         done={{
           title: "메일을 확인해 주세요",
           mailGuide:
             "로 보낸 메일에서 링크를 눌러 주세요. 지금 쓰는 브라우저에서 열어야 바로 로그인돼요.",
           more: (
-            <>
-              <p>이미 가입한 이메일이면 메일이 오지 않아요. 로그인해 주세요.</p>
-              <p>
-                전에 가입하다가 멈춘 이메일이면 그때 정한 비밀번호와 동의가
-                그대로 적용돼요
-              </p>
-            </>
+            <p>
+              전에 가입하다가 멈춘 이메일이면 그때 정한 비밀번호와 동의가 그대로
+              적용돼요
+            </p>
           ),
         }}
       >

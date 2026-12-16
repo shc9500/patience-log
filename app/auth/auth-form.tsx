@@ -11,6 +11,14 @@ import {
   type ReactNode,
 } from "react";
 import type { AuthState } from "./actions";
+import {
+  checkEmail,
+  checkNewPassword,
+  hasNonEnglish,
+  missingPasswordLength,
+  normalizeEmail,
+  PASSWORD_RULE,
+} from "./validation";
 
 type Props = {
   action: (state: AuthState, formData: FormData) => Promise<AuthState>;
@@ -20,7 +28,8 @@ type Props = {
   fields?: "email" | "password";
   passwordLabel?: string;
   passwordAutoComplete?: "new-password" | "current-password";
-  passwordHint?: string;
+  // 미리 채워 둘 이메일
+  defaultEmail?: string;
   // 이메일 칸이 없을 때 누구의 비밀번호인지 보여 준다.
   accountEmail?: string;
   // 메일을 보낸 뒤 양식 대신 보여 줄 안내. mailGuide는 받는 이메일 바로 뒤에 이어진다.
@@ -32,7 +41,50 @@ type Props = {
 const focusClass =
   "outline-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2";
 const errorClass = "text-red-600 empty:hidden dark:text-red-400";
-const inputClass = `rounded border border-gray-500 bg-transparent px-3 py-2 placeholder:text-gray-600 aria-invalid:border-red-600 dark:placeholder:text-gray-400 dark:aria-invalid:border-red-400 ${focusClass}`;
+const inputClass = `rounded border border-gray-500 bg-transparent px-3 py-2 placeholder:text-gray-600 data-valid:border-green-700 aria-invalid:border-red-600 aria-invalid:outline-red-600 dark:placeholder:text-gray-400 dark:data-valid:border-green-400 dark:aria-invalid:border-red-400 dark:aria-invalid:outline-red-400 ${focusClass}`;
+
+// 입력한 값의 상태. 셋 중 하나만 보여 준다.
+type Check = { error?: string | null; valid?: string; hint?: string };
+
+function checkEmailField(email: string, left: boolean): Check {
+  if (!email.trim()) return {};
+  const error = checkEmail(email);
+  if (!error) return { valid: "이메일 형식이 맞아요" };
+  // 아직 입력하고 있으면 오류로 보지 않는다.
+  return left || hasNonEnglish(email)
+    ? { error }
+    : { hint: "이메일 주소를 끝까지 입력해 주세요" };
+}
+
+function checkPasswordField(password: string, left: boolean): Check {
+  if (!password) return { hint: PASSWORD_RULE };
+  const error = checkNewPassword(password);
+  if (!error) return { valid: "사용할 수 있는 비밀번호예요" };
+  const missing = missingPasswordLength(password);
+  return missing > 0 && !left
+    ? { hint: `${missing}자 더 입력해 주세요` }
+    : { error };
+}
+
+// 안내가 바뀌어도 아래 칸이 밀리지 않게 한 줄 자리를 늘 비워 둔다.
+function FieldMessage({ id, check }: { id: string; check: Check }) {
+  return (
+    <div id={id} className="min-h-5 text-sm">
+      <p role="alert" className={errorClass}>
+        {check.error}
+      </p>
+      <p
+        role="status"
+        className="text-green-700 empty:hidden dark:text-green-400"
+      >
+        {check.error ? null : check.valid}
+      </p>
+      <p className="text-gray-600 empty:hidden dark:text-gray-400">
+        {check.error || check.valid ? null : check.hint}
+      </p>
+    </div>
+  );
+}
 
 export function AuthForm(props: Props) {
   const [visit, setVisit] = useState({ id: 0, focusEmail: false });
@@ -63,7 +115,7 @@ function Fields({
   fields,
   passwordLabel = "비밀번호",
   passwordAutoComplete,
-  passwordHint,
+  defaultEmail = "",
   accountEmail,
   done,
   children,
@@ -73,7 +125,20 @@ function Fields({
   const [state, formAction, pending] = useActionState(action, {
     status: "idle",
   });
-  const errorId = useId();
+  // 칸의 값은 브라우저가 갖고 있고, 여기에는 안내를 보여 주려고 옮겨 적는다.
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  // 한 번이라도 입력하고 떠난 칸. 그때부터 틀린 값을 오류로 보여 준다.
+  const [left, setLeft] = useState({ email: false, password: false });
+  const [edited, setEdited] = useState({ email: false, password: false });
+  // 마지막으로 보낸 값. 서버가 알려 준 오류는 이 값일 때만 보여 준다.
+  // 화면이 준비되기 전에 보냈으면 비어 있고, 그때는 칸을 고치기 전까지 보여 준다.
+  const [submitted, setSubmitted] = useState<{
+    email: string;
+    password: string;
+  } | null>(null);
+  const emailMessageId = useId();
+  const passwordMessageId = useId();
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const sentRef = useRef<HTMLParagraphElement>(null);
@@ -112,10 +177,36 @@ function Fields({
   }
 
   const hasError = state.status === "error" && !pending;
-  const emailInvalid =
-    hasError && (state.field === "email" || state.field === "both");
-  const passwordInvalid =
-    hasError && (state.field === "password" || state.field === "both");
+  const sameEmail = submitted
+    ? normalizeEmail(submitted.email) === normalizeEmail(email)
+    : !edited.email;
+  const samePassword = submitted
+    ? submitted.password === password
+    : !edited.password;
+  // 어느 칸이 다른지 모르면(both) 두 칸을 함께 표시하고 문구는 아래 칸에 한 번만 쓴다.
+  const bothWrong =
+    hasError && state.field === "both" && sameEmail && samePassword;
+
+  const emailCheck = checkEmailField(email, left.email);
+  if (hasError && state.field === "email" && sameEmail) {
+    emailCheck.error ??= state.message;
+  }
+  const passwordCheck =
+    passwordAutoComplete === "new-password"
+      ? checkPasswordField(password, left.password)
+      : {};
+  if (bothWrong || (hasError && state.field === "password" && samePassword)) {
+    passwordCheck.error ??= state.message;
+  }
+  if (bothWrong) emailCheck.valid = undefined;
+
+  const emailInvalid = Boolean(emailCheck.error) || bothWrong;
+  const passwordInvalid = Boolean(passwordCheck.error);
+  // 화면에 이유가 보이는 오류가 있으면 고칠 때까지 보내지 않는다.
+  // 로그인 정보가 다르다는 오류는 그대로 다시 시도할 수 있게 둔다.
+  const blocked = Boolean(
+    emailCheck.error || (passwordCheck.error && !bothWrong),
+  );
 
   return (
     <form
@@ -123,11 +214,25 @@ function Fields({
       onSubmit={(event) => {
         // action에 맡기면 제출한 뒤 칸이 비워진다. 입력한 값이 남게 직접 보낸다.
         event.preventDefault();
+        if (pending) return;
         const formData = new FormData(event.currentTarget);
-        if (!pending) startTransition(() => formAction(formData));
+        const values = {
+          email: String(formData.get("email") ?? ""),
+          password: String(formData.get("password") ?? ""),
+        };
+        // 브라우저가 알리지 않고 채운 값이 있으면 화면의 오류는 옛 값의 것이다. 그때는 보내서 확인한다.
+        const upToDate = values.email === email && values.password === password;
+        if (blocked && upToDate) {
+          (emailCheck.error ? emailRef : passwordRef).current?.focus();
+          return;
+        }
+        setEmail(values.email);
+        setPassword(values.password);
+        setSubmitted(values);
+        startTransition(() => formAction(formData));
       }}
       noValidate
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-3"
     >
       {accountEmail && (
         <>
@@ -143,38 +248,64 @@ function Fields({
         </>
       )}
       {fields !== "password" && (
-        <label className="flex flex-col gap-1">
-          이메일
-          <input
-            ref={emailRef}
-            name="email"
-            type="email"
-            autoComplete="email"
-            placeholder="ex. email@name.com"
-            aria-invalid={emailInvalid}
-            aria-describedby={emailInvalid ? errorId : undefined}
-            className={inputClass}
-          />
-        </label>
+        <div className="flex flex-col gap-1">
+          <label className="flex flex-col gap-1">
+            이메일
+            <input
+              ref={emailRef}
+              name="email"
+              type="email"
+              autoComplete="email"
+              placeholder="ex. email@name.com"
+              defaultValue={defaultEmail}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setEdited((v) => ({ ...v, email: true }));
+              }}
+              onBlur={(event) => {
+                if (event.target.value) setLeft((v) => ({ ...v, email: true }));
+              }}
+              aria-invalid={emailInvalid}
+              aria-describedby={
+                emailInvalid && !emailCheck.error
+                  ? passwordMessageId
+                  : emailMessageId
+              }
+              data-valid={emailCheck.valid && !emailInvalid ? "" : undefined}
+              className={inputClass}
+            />
+          </label>
+          <FieldMessage id={emailMessageId} check={emailCheck} />
+        </div>
       )}
       {fields !== "email" && (
-        <label className="flex flex-col gap-1">
-          {passwordLabel}
-          <input
-            ref={passwordRef}
-            name="password"
-            type="password"
-            autoComplete={passwordAutoComplete}
-            aria-invalid={passwordInvalid}
-            aria-describedby={passwordInvalid ? errorId : undefined}
-            className={inputClass}
-          />
-          {passwordHint && <span className="text-sm">{passwordHint}</span>}
-        </label>
+        <div className="flex flex-col gap-1">
+          <label className="flex flex-col gap-1">
+            {passwordLabel}
+            <input
+              ref={passwordRef}
+              name="password"
+              type="password"
+              autoComplete={passwordAutoComplete}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                setEdited((v) => ({ ...v, password: true }));
+              }}
+              onBlur={(event) => {
+                if (event.target.value)
+                  setLeft((v) => ({ ...v, password: true }));
+              }}
+              aria-invalid={passwordInvalid}
+              aria-describedby={passwordMessageId}
+              data-valid={
+                passwordCheck.valid && !passwordInvalid ? "" : undefined
+              }
+              className={inputClass}
+            />
+          </label>
+          <FieldMessage id={passwordMessageId} check={passwordCheck} />
+        </div>
       )}
-      <p id={errorId} role="alert" className={errorClass}>
-        {hasError && state.field ? state.message : null}
-      </p>
       {/* 보내는 동안 동의를 바꾸면 화면과 저장된 값이 달라진다. 그동안은 누르지 못하게 한다. */}
       <div
         className="contents"
@@ -191,7 +322,7 @@ function Fields({
       {/* disabled로 막으면 키보드 위치를 잃어서, 모양만 바꾸고 제출은 onSubmit에서 막는다. */}
       <button
         type="submit"
-        aria-disabled={pending}
+        aria-disabled={pending || blocked}
         className={`cursor-pointer rounded bg-blue-600 px-3 py-2 text-white hover:bg-blue-700 active:bg-blue-900 aria-disabled:cursor-default aria-disabled:bg-gray-500 ${focusClass}`}
       >
         {pending ? pendingLabel : submitLabel}

@@ -55,7 +55,6 @@ async function Content({
       submitLabel="비밀번호 바꾸기"
       pendingLabel="비밀번호를 바꾸고 있어요"
       passwordAutoComplete="new-password"
-      passwordHint="8자 이상"
       accountEmail={user.email}
     />
   );

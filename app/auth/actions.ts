@@ -1,10 +1,13 @@
 "use server";
 
 import { isAuthSessionMissingError } from "@supabase/supabase-js";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { cookieOptions } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { getRecoveringUser } from "./recovery";
+import { REMEMBERED_EMAIL } from "./remembered-email";
+import { checkEmail, checkNewPassword } from "./validation";
 
 export type AuthState = {
   status: "idle" | "error" | "sent";
@@ -15,11 +18,6 @@ export type AuthState = {
   email?: string;
 };
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MIN_PASSWORD_LENGTH = 8;
-// Supabase가 받는 가장 긴 비밀번호. 한글은 한 글자가 3바이트다.
-const MAX_PASSWORD_BYTES = 72;
-
 function readForm(formData: FormData) {
   return {
     email: String(formData.get("email") ?? "").trim(),
@@ -27,14 +25,11 @@ function readForm(formData: FormData) {
   };
 }
 
-function checkNewPassword(password: string): AuthState | null {
-  const message =
-    password.length < MIN_PASSWORD_LENGTH
-      ? `비밀번호를 ${MIN_PASSWORD_LENGTH}자 이상 입력해 주세요`
-      : Buffer.byteLength(password) > MAX_PASSWORD_BYTES
-        ? "더 짧은 비밀번호를 입력해 주세요"
-        : null;
-  return message ? { status: "error", field: "password", message } : null;
+function fieldError(
+  field: AuthState["field"],
+  message: string | null,
+): AuthState | null {
+  return message ? { status: "error", field, message } : null;
 }
 
 export async function signup(
@@ -43,19 +38,14 @@ export async function signup(
 ): Promise<AuthState> {
   const { email, password } = readForm(formData);
 
-  if (!EMAIL_PATTERN.test(email)) {
-    return {
-      status: "error",
-      field: "email",
-      message: "이메일 주소를 다시 확인해 주세요",
-    };
-  }
-  const passwordError = checkNewPassword(password);
-  if (passwordError) return passwordError;
+  const invalid =
+    fieldError("email", checkEmail(email)) ??
+    fieldError("password", checkNewPassword(password));
+  if (invalid) return invalid;
 
   const origin = (await headers()).get("origin");
   const supabase = await createClient();
-  const { error } = await supabase.auth.signUp({
+  const { data, error } = await supabase.auth.signUp({
     email,
     password,
     options: {
@@ -65,9 +55,23 @@ export async function signup(
     },
   });
 
+  // 이미 가입한 이메일이면 Supabase는 오류 대신 로그인 방법이 빈 계정을 돌려주고 메일을 보내지 않는다.
+  // 관리 화면에서 초대한 계정도 로그인 방법이 비어 있지만, 이때는 메일을 보낸다.
+  if (
+    error?.code === "user_already_exists" ||
+    (data.user?.identities?.length === 0 && !data.user.invited_at)
+  ) {
+    return {
+      status: "error",
+      field: "email",
+      message: "이미 가입한 이메일이에요. 로그인해 주세요.",
+    };
+  }
+
   if (error) {
     switch (error.code) {
       case "email_address_invalid":
+      case "validation_failed":
         return {
           status: "error",
           field: "email",
@@ -150,6 +154,18 @@ export async function login(
     }
   }
 
+  // 로그인에 성공했을 때만 기억하거나 지운다.
+  const cookieStore = await cookies();
+  if (formData.get("rememberEmail") === "on") {
+    cookieStore.set(REMEMBERED_EMAIL, email, {
+      ...cookieOptions,
+      sameSite: "lax",
+      maxAge: 60 * 60 * 24 * 365,
+    });
+  } else {
+    cookieStore.delete(REMEMBERED_EMAIL);
+  }
+
   redirect("/");
 }
 
@@ -159,13 +175,8 @@ export async function requestPasswordReset(
 ): Promise<AuthState> {
   const { email } = readForm(formData);
 
-  if (!EMAIL_PATTERN.test(email)) {
-    return {
-      status: "error",
-      field: "email",
-      message: "이메일 주소를 다시 확인해 주세요",
-    };
-  }
+  const invalid = fieldError("email", checkEmail(email));
+  if (invalid) return invalid;
 
   const origin = (await headers()).get("origin");
   const supabase = await createClient();
@@ -178,6 +189,7 @@ export async function requestPasswordReset(
     console.error("password reset failed", error.code, error.status);
     switch (error.code) {
       case "email_address_invalid":
+      case "validation_failed":
         return {
           status: "error",
           field: "email",
@@ -211,8 +223,8 @@ export async function resetPassword(
 ): Promise<AuthState> {
   const { password } = readForm(formData);
 
-  const passwordError = checkNewPassword(password);
-  if (passwordError) return passwordError;
+  const invalid = fieldError("password", checkNewPassword(password));
+  if (invalid) return invalid;
 
   const expired = "/reset-password?notice=link-expired";
   const user = await getRecoveringUser();
