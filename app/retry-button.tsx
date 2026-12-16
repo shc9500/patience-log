@@ -3,7 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState, useTransition } from "react";
 
-export function RetryButton() {
+export function RetryButton({
+  label = "다시 시도",
+  onDone,
+}: {
+  label?: string;
+  onDone?: () => void;
+}) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [offline, setOffline] = useState(false);
@@ -23,7 +29,11 @@ export function RetryButton() {
     if (pending) return;
     // 인터넷이 끊긴 채 새로 불러오면 앱 대신 브라우저 오류 화면이 나온다.
     setOffline(!navigator.onLine);
-    if (navigator.onLine) startTransition(() => router.refresh());
+    if (!navigator.onLine) return;
+    startTransition(() => {
+      router.refresh();
+      onDone?.();
+    });
   }
 
   return (
@@ -38,7 +48,7 @@ export function RetryButton() {
         onClick={retry}
         className="cursor-pointer rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40 aria-disabled:cursor-default aria-disabled:border-gray-400 aria-disabled:bg-transparent aria-disabled:text-gray-500 dark:aria-disabled:border-gray-600 dark:aria-disabled:text-gray-400"
       >
-        {pending ? "불러오고 있어요" : "다시 시도"}
+        {pending ? "불러오고 있어요" : label}
       </button>
     </>
   );
