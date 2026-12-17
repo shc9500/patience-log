@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { koreanDay, type RecordCounts } from "@/lib/records";
 import type { AddRecordResult, CountRecordsResult } from "./api/records/route";
+import { isOffline } from "./is-offline";
 import { RetryButton } from "./retry-button";
 
 // 이 시간 안에 답이 없으면 요청을 끊고 안내한다.
@@ -32,7 +33,8 @@ type Result =
 // 서버 액션은 요청을 한 줄로 세워, 하나가 멈추면 그동안 누른 것이 나중에 한꺼번에 저장된다.
 // 그래서 중간에 끊을 수 있는 fetch를 쓴다.
 async function addRecord(userId: string): Promise<Result> {
-  if (!navigator.onLine) return { status: "offline" };
+  // 보내기 전에 확인한다. 보낸 뒤에 끊기면 저장됐는지 알 수 없다.
+  if (await isOffline()) return { status: "offline" };
 
   try {
     const response = await fetch("/api/records", {

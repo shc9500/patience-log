@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState, useTransition } from "react";
+import { isOffline } from "./is-offline";
 
 export function RetryButton({
   label = "다시 시도",
@@ -12,7 +13,9 @@ export function RetryButton({
   onRetry?: () => Promise<void>;
 }) {
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
+  const [loading, startTransition] = useTransition();
+  const [checking, setChecking] = useState(false);
+  const pending = loading || checking;
   const [offline, setOffline] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
 
@@ -26,11 +29,14 @@ export function RetryButton({
     };
   }, []);
 
-  function retry() {
+  async function retry() {
     if (pending) return;
     // 인터넷이 끊긴 채 새로 불러오면 앱 대신 브라우저 오류 화면이 나온다.
-    setOffline(!navigator.onLine);
-    if (!navigator.onLine) return;
+    setChecking(true);
+    const disconnected = await isOffline();
+    setChecking(false);
+    setOffline(disconnected);
+    if (disconnected) return;
     startTransition(() => (onRetry ? onRetry() : router.refresh()));
   }
 
