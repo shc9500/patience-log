@@ -1,7 +1,7 @@
 import type {
   AddResult,
   CancelResult,
-  CountResult,
+  LoadResult,
   MemoResult,
 } from "./api/records/route";
 import { isOffline } from "./is-offline";
@@ -46,8 +46,8 @@ async function change<T>(
   });
 }
 
-export const countRecords = (userId: string) =>
-  request<CountResult>(`/api/records?userId=${userId}`, { cache: "no-store" });
+export const loadRecords = (userId: string) =>
+  request<LoadResult>(`/api/records?userId=${userId}`, { cache: "no-store" });
 
 export const addRecord = (userId: string) =>
   change<AddResult>("/api/records", "POST", { userId });

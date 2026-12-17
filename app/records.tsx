@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { loadSummary } from "@/lib/records";
+import { loadEntries } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
 import { RecordPanel } from "./record-panel";
 import { RetryButton } from "./retry-button";
@@ -7,7 +7,11 @@ import { RetryButton } from "./retry-button";
 export function Records() {
   // 다시 시도가 성공해 버튼이 사라지면 키보드 위치를 이 영역으로 옮긴다(retry-button.tsx).
   return (
-    <div data-records tabIndex={-1} className="w-full outline-none">
+    <div
+      data-records
+      tabIndex={-1}
+      className="flex w-full flex-1 flex-col outline-none"
+    >
       <Content />
     </div>
   );
@@ -18,8 +22,8 @@ async function Content() {
   const { data } = await supabase.auth.getClaims();
   if (!data) redirect("/login");
 
-  const summary = await loadSummary(supabase);
-  if (!summary) {
+  const entries = await loadEntries(supabase);
+  if (!entries) {
     return (
       <div role="alert" className="flex flex-col items-start gap-3">
         <p>기록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</p>
@@ -29,11 +33,11 @@ async function Content() {
   }
 
   return (
-    // 사람이 바뀌면 이전 사람의 횟수가 남지 않게 새로 그린다.
+    // 사람이 바뀌면 이전 사람의 기록이 남지 않게 새로 그린다.
     <RecordPanel
       key={data.claims.sub}
       userId={data.claims.sub}
-      serverSummary={summary}
+      serverEntries={entries}
       loadId={crypto.randomUUID()}
     />
   );

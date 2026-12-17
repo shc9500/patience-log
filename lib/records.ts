@@ -2,82 +2,77 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const MEMO_MAX = 100;
 
-export type Memo = {
+// 참은 기록 하나. 메모를 적지 않았으면 memo가 null이다.
+export type Entry = {
   id: number;
-  memo: string;
-  date: string; // 남긴 날짜. 한국 시간 기준 26.12.17
+  memo: string | null;
+  created_at: string;
 };
 
-export type RecordSummary = {
-  total: number;
-  yesterday: number;
-  // 어느 날을 '오늘'로 보고 센 것인지. 날이 바뀌었는지 가릴 때 쓴다.
-  day: number;
-  // 최근 메모. null이면 불러오지 못한 것이다.
-  memos: Memo[] | null;
+export type Day = {
+  date: string; // 한국 시간 기준 26.12.17
+  entries: Entry[];
 };
 
 // 이 시간 안에 답이 없으면 기다리지 않고 실패로 본다.
 const TIMEOUT_MS = 5000;
-const RECENT_MEMOS = 3;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+// Supabase는 한 번에 1,000개까지만 준다.
+const PAGE_SIZE = 1000;
 // 한국 시간은 세계 표준시보다 항상 9시간 빠르다(서머타임 없음).
 const KST_MS = 9 * 60 * 60 * 1000;
 
-// 한국 시간 자정에 1씩 늘어나는 날짜 번호. 서버나 폰의 시간대 설정과 상관없이 같다.
-export const koreanDay = (time: number) => Math.floor((time + KST_MS) / DAY_MS);
-
-const startOfKoreanDay = (day: number) =>
-  new Date(day * DAY_MS - KST_MS).toISOString();
-
-const koreanDate = (time: string) =>
-  new Date(Date.parse(time) + KST_MS)
-    .toISOString()
-    .slice(2, 10)
-    .replaceAll("-", ".");
-
-// 횟수를 하나라도 세지 못하면 null이다. 0으로 보여 주면 기록이 사라진 것처럼 보인다.
-// 누구의 기록인지는 DB 권한(RLS)이 거른다. 로그인한 사람의 기록만 나온다.
-export async function loadSummary(
+// 로그인한 사람의 기록을 모두 불러온다. 다른 사람의 기록은 DB 권한(RLS)이 거른다.
+// 일부라도 불러오지 못하면 null이다. 덜 보여 주면 기록이 사라진 것처럼 보인다.
+export async function loadEntries(
   supabase: SupabaseClient,
-): Promise<RecordSummary | null> {
-  const day = koreanDay(Date.now());
-  const count = () =>
-    supabase.from("records").select("*", { count: "exact", head: true });
+): Promise<Entry[] | null> {
+  const entries: Entry[] = [];
 
-  const [total, yesterday, memos] = await Promise.all([
-    count().abortSignal(AbortSignal.timeout(TIMEOUT_MS)),
-    count()
-      .gte("created_at", startOfKoreanDay(day - 1))
-      .lt("created_at", startOfKoreanDay(day))
-      .abortSignal(AbortSignal.timeout(TIMEOUT_MS)),
-    supabase
+  while (true) {
+    let query = supabase
       .from("records")
-      .select("id, memo, created_at")
-      .not("memo", "is", null)
-      .order("created_at", { ascending: false })
+      .select("id, memo, created_at", { count: "exact" })
       .order("id", { ascending: false })
-      .limit(RECENT_MEMOS)
-      .abortSignal(AbortSignal.timeout(TIMEOUT_MS)),
-  ]);
+      .limit(PAGE_SIZE)
+      .abortSignal(AbortSignal.timeout(TIMEOUT_MS));
+    const last = entries.at(-1);
+    if (last) query = query.lt("id", last.id);
 
-  if (memos.error) console.error("메모를 불러오지 못함", memos.error);
-
-  // 오류 없이 개수만 비어 오는 실패도 있다.
-  if (total.count === null || yesterday.count === null) {
-    console.error("기록 수를 세지 못함", total.error, yesterday.error);
-    return null;
+    const { data, count, error } = await query;
+    if (error || count === null) {
+      console.error("기록을 불러오지 못함", error);
+      return null;
+    }
+    entries.push(...data);
+    // count는 이번에 받은 것까지 더해 남아 있던 개수다.
+    if (data.length === 0 || data.length >= count) return entries;
   }
-  return {
-    total: total.count,
-    yesterday: yesterday.count,
-    day,
-    memos:
-      memos.data?.map(({ id, memo, created_at }) => ({
-        id,
-        memo,
-        date: koreanDate(created_at),
-      })) ?? null,
-  };
+}
+
+// 서버와 폰의 시간대 설정과 상관없이 같은 글자가 나오게 직접 계산한다.
+const inKorea = (time: string) => new Date(Date.parse(time) + KST_MS);
+
+const dateOf = (time: string) =>
+  inKorea(time).toISOString().slice(2, 10).replaceAll("-", ".");
+
+export function timeOf(time: string) {
+  const date = inKorea(time);
+  const hours = date.getUTCHours();
+  const minutes = String(date.getUTCMinutes()).padStart(2, "0");
+  return `${hours < 12 ? "오전" : "오후"} ${hours % 12 || 12}:${minutes}`;
+}
+
+// 최신 날짜가 먼저, 같은 날에서는 최근 기록이 먼저 오게 날짜별로 묶는다.
+export function groupByDay(entries: Entry[]): Day[] {
+  const days: Day[] = [];
+  const sorted = entries.toSorted(
+    (a, b) =>
+      Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id,
+  );
+  for (const entry of sorted) {
+    const date = dateOf(entry.created_at);
+    if (days.at(-1)?.date !== date) days.push({ date, entries: [] });
+    days.at(-1)?.entries.push(entry);
+  }
+  return days;
 }

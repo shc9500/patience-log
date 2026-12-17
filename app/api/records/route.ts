@@ -1,8 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { loadSummary, MEMO_MAX, type RecordSummary } from "@/lib/records";
+import { loadEntries, MEMO_MAX, type Entry } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
 
-// summary가 null이면 저장이나 취소는 됐지만 새 횟수를 세지 못한 것이다.
 type Failure =
   // DB가 거절해 바뀐 것이 없다.
   | { status: "failed" }
@@ -11,19 +10,17 @@ type Failure =
   // 다른 탭에서 계정을 바꿔, 화면에 보이는 사람과 로그인한 사람이 다르다.
   | { status: "other-user" };
 
-export type CountResult =
-  { status: "counted"; summary: RecordSummary } | Failure;
-// unknown일 때 다시 남기라고 하면 두 번 쌓일 수 있다. id는 방금 남긴 기록의 번호다.
-export type AddResult =
-  { status: "saved"; id: number; summary: RecordSummary | null } | Failure;
+export type LoadResult = { status: "loaded"; entries: Entry[] } | Failure;
+// unknown일 때 다시 남기라고 하면 두 번 쌓일 수 있다.
+export type AddResult = { status: "saved"; entry: Entry } | Failure;
 // unknown일 때 다시 해도 같은 기록 하나만 바뀐다.
 export type MemoResult =
-  | { status: "memo-saved"; summary: RecordSummary | null }
+  | { status: "memo-saved" }
   // 이미 취소돼 메모를 적을 기록이 없다.
-  | { status: "gone"; summary: RecordSummary | null }
+  | { status: "gone" }
   | Failure;
 export type CancelResult =
-  | { status: "cancelled"; summary: RecordSummary | null }
+  | { status: "cancelled" }
   // 남긴 지 10분이 지났다.
   | { status: "too-late" }
   | Failure;
@@ -31,7 +28,7 @@ export type CancelResult =
 // 이 시간 안에 답이 없으면 기다리지 않는다.
 const TIMEOUT_MS = 5000;
 
-const reply = (result: CountResult | AddResult | MemoResult | CancelResult) =>
+const reply = (result: LoadResult | AddResult | MemoResult | CancelResult) =>
   NextResponse.json(result);
 
 // 400번대 응답은 DB가 거절한 것이라 바뀐 것이 없다. 나머지는 됐는지 알 수 없다.
@@ -41,7 +38,7 @@ const problemOf = (status: number) =>
 const isRecordId = (id: unknown): id is number =>
   Number.isSafeInteger(id) && Number(id) > 0;
 
-// 앱으로 돌아왔을 때 횟수를 다시 센다. 하루가 지났으면 "어제"가 가리키는 날이 바뀐다.
+// 앱으로 돌아왔을 때 기록을 다시 불러온다. 다른 기기에서 남긴 것도 보인다.
 export async function GET(request: NextRequest) {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
@@ -50,8 +47,8 @@ export async function GET(request: NextRequest) {
     return reply({ status: "other-user" });
   }
 
-  const summary = await loadSummary(supabase);
-  return reply(summary ? { status: "counted", summary } : { status: "failed" });
+  const entries = await loadEntries(supabase);
+  return reply(entries ? { status: "loaded", entries } : { status: "failed" });
 }
 
 // "참았다" 하나를 남긴다. 로그인하지 않은 요청은 proxy.ts가 로그인 화면으로 보낸다.
@@ -72,7 +69,7 @@ export async function POST(request: NextRequest) {
   } = await supabase
     .from("records")
     .insert({ user_id: data.claims.sub })
-    .select("id")
+    .select("id, memo, created_at")
     .abortSignal(AbortSignal.timeout(TIMEOUT_MS))
     .single();
 
@@ -81,11 +78,7 @@ export async function POST(request: NextRequest) {
     return reply({ status: problemOf(status) });
   }
 
-  return reply({
-    status: "saved",
-    id: saved.id,
-    summary: await loadSummary(supabase),
-  });
+  return reply({ status: "saved", entry: saved });
 }
 
 // 기록 하나에 메모를 적는다. null이면 메모를 비운다.
@@ -118,10 +111,7 @@ export async function PATCH(request: NextRequest) {
     return reply({ status: problemOf(update.status) });
   }
 
-  return reply({
-    status: update.data.length > 0 ? "memo-saved" : "gone",
-    summary: await loadSummary(supabase),
-  });
+  return reply({ status: update.data.length > 0 ? "memo-saved" : "gone" });
 }
 
 // 방금 남긴 기록 하나를 취소한다.
@@ -164,5 +154,5 @@ export async function DELETE(request: NextRequest) {
     if (remaining.data.length > 0) return reply({ status: "too-late" });
   }
 
-  return reply({ status: "cancelled", summary: await loadSummary(supabase) });
+  return reply({ status: "cancelled" });
 }

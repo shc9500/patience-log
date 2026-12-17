@@ -14,8 +14,7 @@ async function Account() {
   return (
     <>
       <OpenTracker userId={data.claims.sub} />
-      <p className="[overflow-wrap:anywhere]">{data.claims.email}</p>
-      <form action="/auth/logout" method="post">
+      <form action="/auth/logout" method="post" className="shrink-0">
         <button
           type="submit"
           className="cursor-pointer rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40"
@@ -23,20 +22,25 @@ async function Account() {
           로그아웃
         </button>
       </form>
+      <p className="min-w-32 flex-1 text-sm [overflow-wrap:anywhere] text-gray-600 dark:text-gray-400">
+        {data.claims.email}
+      </p>
     </>
   );
 }
 
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-sm flex-col items-start gap-6 p-6">
-      <h1 className="text-xl font-bold">참은 기록</h1>
+    <main className="mx-auto flex w-full max-w-sm flex-1 flex-col gap-6 px-6 pt-6">
+      <h1 className="sr-only">참은 기록</h1>
       {/* 기록이 늦게 와도 로그아웃은 할 수 있게 따로 불러온다. */}
+      <header className="flex min-h-11 flex-wrap items-center gap-3">
+        <Suspense fallback={null}>
+          <Account />
+        </Suspense>
+      </header>
       <Suspense fallback={<p>불러오고 있어요</p>}>
         <Records />
-      </Suspense>
-      <Suspense fallback={null}>
-        <Account />
       </Suspense>
     </main>
   );
