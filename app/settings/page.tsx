@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { Withdraw } from "./withdraw";
 
-export const metadata: Metadata = { title: "설정 | 참은 기록" };
+export const metadata: Metadata = { title: "설정 | 오잘참" };
 
 async function Content({
   searchParams,

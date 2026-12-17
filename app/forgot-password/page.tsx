@@ -3,7 +3,7 @@ import Link from "next/link";
 import { requestPasswordReset } from "../auth/actions";
 import { AuthForm } from "../auth/auth-form";
 
-export const metadata: Metadata = { title: "비밀번호 찾기 | 참은 기록" };
+export const metadata: Metadata = { title: "비밀번호 찾기 | 오잘참" };
 
 export default function ForgotPasswordPage() {
   return (

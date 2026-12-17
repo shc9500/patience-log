@@ -6,7 +6,7 @@ import { AuthForm } from "../auth/auth-form";
 import { getRecoveringUser } from "../auth/recovery";
 import { FocusedText } from "../focused-text";
 
-export const metadata: Metadata = { title: "새 비밀번호 | 참은 기록" };
+export const metadata: Metadata = { title: "새 비밀번호 | 오잘참" };
 
 const linkClass =
   "self-start rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40";

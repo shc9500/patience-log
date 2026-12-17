@@ -3,7 +3,7 @@ import Link from "next/link";
 import { signup } from "../auth/actions";
 import { AuthForm } from "../auth/auth-form";
 
-export const metadata: Metadata = { title: "가입 | 참은 기록" };
+export const metadata: Metadata = { title: "가입 | 오잘참" };
 
 // 동의한 뒤에는 바꿀 수 없다. 무엇이 보이는지 바뀌면 이 문구부터 고친다.
 function Consent() {

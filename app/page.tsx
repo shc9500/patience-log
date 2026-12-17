@@ -40,7 +40,7 @@ async function Account() {
 export default function Home() {
   return (
     <main className="mx-auto flex w-full max-w-sm flex-1 flex-col gap-6 px-6 pt-6">
-      <h1 className="sr-only">참은 기록</h1>
+      <h1 className="sr-only">오잘참</h1>
       {/* 기록이 늦게 와도 로그아웃은 할 수 있게 따로 불러온다. */}
       <header className="flex min-h-11 flex-wrap items-center gap-3">
         <Suspense fallback={null}>

@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "참은 기록",
+  title: "오잘참 : 오늘도 잘 참았다",
   description: "참아 낸 순간을 남기고 다시 꺼내 봐요",
 };
 

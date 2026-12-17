@@ -5,7 +5,7 @@ import { login } from "../auth/actions";
 import { AuthForm } from "../auth/auth-form";
 import { REMEMBERED_EMAIL } from "../auth/remembered-email";
 
-export const metadata: Metadata = { title: "로그인 | 참은 기록" };
+export const metadata: Metadata = { title: "로그인 | 오잘참" };
 
 const NOTICES: Record<string, string> = {
   confirmed: "이메일 인증을 마쳤어요. 로그인해 주세요.",
