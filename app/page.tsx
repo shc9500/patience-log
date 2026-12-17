@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { logout } from "./auth/actions";
+import { OpenTracker } from "./open-tracker";
 import { Records } from "./records";
 
 async function Account() {
@@ -13,6 +14,7 @@ async function Account() {
 
   return (
     <>
+      <OpenTracker userId={data.claims.sub} />
       <p className="[overflow-wrap:anywhere]">{data.claims.email}</p>
       <form action={logout}>
         <button
