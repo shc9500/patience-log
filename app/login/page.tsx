@@ -9,6 +9,7 @@ export const metadata: Metadata = { title: "로그인 | 참은 기록" };
 
 const NOTICES: Record<string, string> = {
   confirmed: "이메일 인증을 마쳤어요. 로그인해 주세요.",
+  withdrawn: "탈퇴했어요. 계정과 기록을 모두 지웠어요.",
   "link-expired":
     "링크가 만료됐거나 이미 사용한 링크예요. 로그인이 안 되면 다시 가입해 주세요.",
 };

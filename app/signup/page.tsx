@@ -19,6 +19,7 @@ function Consent() {
           <li>
             앱을 연 시각: 기록이 참는 데 도움이 됐는지 계산할 때 사용해요
           </li>
+          <li>탈퇴하면 모두 지워지고 되돌릴 수 없어요</li>
         </ul>
       </section>
       <section className="flex flex-col gap-1 text-sm">

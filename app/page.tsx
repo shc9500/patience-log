@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
@@ -25,6 +26,13 @@ async function Account() {
       <p className="min-w-32 flex-1 text-sm [overflow-wrap:anywhere] text-gray-600 dark:text-gray-400">
         {data.claims.email}
       </p>
+      {/* 탈퇴는 자주 쓰지 않아 작게 둔다. */}
+      <Link
+        href="/settings"
+        className="shrink-0 rounded px-2 py-2 text-sm text-gray-600 underline outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40 dark:text-gray-400"
+      >
+        설정
+      </Link>
     </>
   );
 }

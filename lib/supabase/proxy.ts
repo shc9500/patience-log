@@ -11,6 +11,8 @@ const PUBLIC_PATHS = [
   "/auth/confirm",
   "/auth/reset",
   "/auth/logout",
+  // 로그인이 풀린 채 누르면 안에서 로그인 화면으로 보낸다.
+  "/auth/withdraw",
 ];
 
 function copySession(from: NextResponse, to: NextResponse) {
