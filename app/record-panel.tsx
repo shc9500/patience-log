@@ -3,17 +3,15 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { koreanDay, type RecordCounts } from "@/lib/records";
-import type {
-  AddRecordResult,
-  CancelRecordResult,
-  CountRecordsResult,
-} from "./api/records/route";
-import { isOffline } from "./is-offline";
+import { koreanDay, MEMO_MAX, type RecordSummary } from "@/lib/records";
+import {
+  addRecord,
+  cancelRecord,
+  countRecords,
+  saveMemo,
+} from "./records-client";
 import { RetryButton } from "./retry-button";
 
-// 이 시간 안에 답이 없으면 요청을 끊고 안내한다.
-const TIMEOUT_MS = 15000;
 // 두 번 탭한 것이 기록 두 개로 쌓이지 않게, 누른 뒤 이 시간 동안은 다시 누른 것을 무시한다.
 const DOUBLE_TAP_MS = 1000;
 // "완료"와 "취소"가 막 나타났을 때 이어서 누른 것도 잠깐 무시한다. 바로 취소하려는 사람이 있어 짧게 둔다.
@@ -35,113 +33,66 @@ const MESSAGES = {
   "cancel-logged-out":
     "로그인이 풀려서 취소하지 못했어요. 다시 로그인해 주세요.",
   "cancel-too-late": "남긴 지 10분이 지나 취소할 수 없어요",
+  "memo-offline":
+    "메모를 저장하지 못했어요. 인터넷 연결을 확인한 후 다시 시도해 주세요.",
+  "memo-failed": "메모를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
+  "memo-unknown":
+    "메모가 저장됐는지 확인하지 못했어요. 완료를 다시 눌러 주세요.",
+  "memo-logged-out":
+    "로그인이 풀려서 메모를 저장하지 못했어요. 다시 로그인해 주세요.",
+  "memo-gone": "이미 취소된 기록이라 메모를 저장하지 못했어요",
+  "memo-list":
+    "메모는 저장했는데 최근 메모를 불러오지 못했어요. 다시 불러와 주세요.",
   count: "횟수를 확인하지 못했어요. 다시 확인해 주세요.",
 };
 type Problem = keyof typeof MESSAGES;
 
+const LOGGED_OUT: Problem[] = [
+  "logged-out",
+  "cancel-logged-out",
+  "memo-logged-out",
+];
+
 // 횟수를 다시 셌으면 더는 맞지 않는 안내다. 횟수를 확인했고 로그인도 되어 있다.
 const SOLVED_BY_COUNT: Problem[] = [
   "unknown",
-  "logged-out",
-  "cancel-logged-out",
   "count",
+  "memo-list",
+  ...LOGGED_OUT,
 ];
 
 // yesterday가 null이면 날이 바뀐 뒤 아직 새로 세지 못한 것이다.
-type ShownCounts = Omit<RecordCounts, "yesterday"> & {
+type Shown = Omit<RecordSummary, "yesterday"> & {
   yesterday: number | null;
 };
 
-type Result =
-  AddRecordResult | { status: "offline" } | { status: "logged-out" };
-
-// 서버 액션은 요청을 한 줄로 세워, 하나가 멈추면 그동안 누른 것이 나중에 한꺼번에 저장된다.
-// 그래서 중간에 끊을 수 있는 fetch를 쓴다.
-async function addRecord(userId: string): Promise<Result> {
-  // 보내기 전에 확인한다. 보낸 뒤에 끊기면 저장됐는지 알 수 없다.
-  if (await isOffline()) return { status: "offline" };
-
-  try {
-    const response = await fetch("/api/records", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ userId }),
-      redirect: "manual",
-      keepalive: true, // 누르자마자 앱을 닫아도 요청은 끝까지 보낸다
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    // 로그인하지 않은 요청은 로그인 화면으로 보내진다.
-    if (response.type === "opaqueredirect") return { status: "logged-out" };
-    if (!response.ok) return { status: "unknown" };
-    return await response.json();
-  } catch {
-    return { status: "unknown" };
-  }
-}
-
-async function cancelRecord(
-  userId: string,
-  id: number,
-): Promise<
-  CancelRecordResult | { status: "offline" } | { status: "logged-out" }
-> {
-  if (await isOffline()) return { status: "offline" };
-
-  try {
-    const response = await fetch(`/api/records?userId=${userId}&id=${id}`, {
-      method: "DELETE",
-      redirect: "manual",
-      keepalive: true,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (response.type === "opaqueredirect") return { status: "logged-out" };
-    return response.ok ? await response.json() : { status: "unknown" };
-  } catch {
-    return { status: "unknown" };
-  }
-}
-
-async function countAgain(
-  userId: string,
-): Promise<CountRecordsResult | { status: "logged-out" }> {
-  try {
-    const response = await fetch(`/api/records?userId=${userId}`, {
-      cache: "no-store",
-      redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (response.type === "opaqueredirect") return { status: "logged-out" };
-    return response.ok ? await response.json() : { status: "failed" };
-  } catch {
-    return { status: "failed" };
-  }
-}
-
 // 새로 세지 못했는데 날이 바뀌었으면, 지난 "어제"를 남겨 두지 않는다.
-const dropOldYesterday = (counts: ShownCounts): ShownCounts =>
-  koreanDay(Date.now()) === counts.day
-    ? counts
-    : { ...counts, yesterday: null };
+const dropOldYesterday = (shown: Shown): Shown =>
+  koreanDay(Date.now()) === shown.day ? shown : { ...shown, yesterday: null };
+
+// 지금 로그인한 사람의 화면(없으면 로그인 화면)을 연다.
+// 이전 사람의 메모가 브라우저에 남지 않게 페이지 전체를 새로 연다.
+const reopen = () => window.location.replace("/");
 
 const SMALL_BUTTON =
   "cursor-pointer rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40 aria-disabled:cursor-default aria-disabled:border-gray-400 aria-disabled:bg-transparent aria-disabled:text-gray-500 dark:aria-disabled:border-gray-600 dark:aria-disabled:text-gray-400";
 
 export function RecordPanel({
   userId,
-  serverCounts,
+  serverSummary,
   loadId,
 }: {
   userId: string;
-  serverCounts: RecordCounts;
+  serverSummary: RecordSummary;
   // 서버에서 횟수를 불러올 때마다 바뀐다. 화면에서 센 횟수가 옛것인지 가린다.
   loadId: string;
 }) {
   const router = useRouter();
-  const [counted, setCounted] = useState<{
-    loadId: string;
-    counts: ShownCounts;
-  }>({ loadId, counts: serverCounts });
-  const [busy, setBusy] = useState<"saving" | "cancelling">();
+  const [loaded, setLoaded] = useState<{ loadId: string; summary: Shown }>({
+    loadId,
+    summary: serverSummary,
+  });
+  const [busy, setBusy] = useState<"saving" | "cancelling" | "memo">();
   const [noted, setNoted] = useState<{ loadId: string; problem: Problem }>();
   // 방금 남긴 기록. "완료"나 "취소"를 누를 때까지 있다.
   const [justLeft, setJustLeft] = useState<{
@@ -149,19 +100,23 @@ export function RecordPanel({
     at: number;
     total: number; // 이 기록까지 센 횟수
   }>();
+  const [memo, setMemo] = useState("");
   const busyRef = useRef(false);
   const leaveRef = useRef<HTMLButtonElement>(null);
   const finishRef = useRef<HTMLButtonElement>(null);
+  const memoRef = useRef<HTMLInputElement>(null);
   // 이 시각까지는 누른 것을 무시한다. 버튼이 바뀐 자리를 이어서 누르면 엉뚱한 버튼이 눌린다.
   const ignoreUntilRef = useRef(-Infinity);
   // 취소됐는지 몰라, 화면의 횟수가 맞는지 알 수 없다. 다시 세면 풀린다.
   const doubtfulRef = useRef(false);
+  // 메모가 저장됐는지 모른다. 글을 지우고 끝내면 저장됐을지 모를 메모도 비운다.
+  const memoDoubtfulRef = useRef(false);
   // 요청을 보낼 때마다 늘린다. 답이 순서와 다르게 와도 마지막에 보낸 것만 화면에 쓴다.
   const requestRef = useRef(0);
 
   // 서버에서 횟수를 새로 불러왔으면 그 값을 따른다.
-  const counts = counted.loadId === loadId ? counted.counts : serverCounts;
-  const { total, yesterday } = counts;
+  const summary = loaded.loadId === loadId ? loaded.summary : serverSummary;
+  const { total, yesterday, memos } = summary;
   // 다시 로그인하거나 횟수를 새로 불러왔으면 지난 안내는 지운다.
   const problem = noted?.loadId === loadId ? noted.problem : undefined;
 
@@ -169,37 +124,42 @@ export function RecordPanel({
     // 저장하거나 취소하고 있으면 그 답에 새 횟수가 함께 온다.
     if (busyRef.current) return;
     const request = ++requestRef.current;
-    const result = await countAgain(userId);
+    const result = await countRecords(userId);
     if (request !== requestRef.current) return;
 
     if (result.status === "counted") {
       doubtfulRef.current = false;
-      setCounted({ loadId, counts: result.counts });
+      setLoaded({ loadId, summary: result.summary });
       setNoted((now) =>
         now && SOLVED_BY_COUNT.includes(now.problem) ? undefined : now,
       );
-    } else if (result.status === "failed") {
-      setCounted({ loadId, counts: dropOldYesterday(counts) });
+    } else if (result.status === "failed" || result.status === "unknown") {
+      setLoaded({ loadId, summary: dropOldYesterday(summary) });
       if (doubtfulRef.current) {
         setNoted((now) =>
           now?.loadId === loadId ? now : { loadId, problem: "count" },
         );
       }
-    } else {
-      // 사람이 바뀌었으면 그 사람의 화면으로, 로그아웃했으면 로그인 화면으로 간다.
+    } else if (result.status === "logged-out" && justLeft) {
+      // 다시 로그인하면 적던 메모를 이어서 쓸 수 있게 화면을 남겨 둔다.
       router.refresh();
+    } else {
+      reopen();
     }
-  }, [userId, loadId, counts, router]);
+  }, [userId, loadId, summary, justLeft, router]);
 
   // 한참 뒤에 돌아왔으면 "완료"를 누르지 않아도 바로 다시 남길 수 있게 한다.
   const closeIfOld = useCallback(() => {
     if (busyRef.current || !justLeft) return;
     if (Date.now() - justLeft.at <= CANCEL_MS) return;
-    // 키보드 위치가 사라질 버튼에 있으면 "참았다"로 옮긴다.
-    if (finishRef.current?.parentElement?.contains(document.activeElement)) {
+    // 적던 메모는 사라지지 않게 그대로 둔다.
+    if (memoRef.current?.value.trim()) return;
+    // 키보드 위치가 사라질 자리에 있으면 "참았다"로 옮긴다.
+    if (memoRef.current?.form?.contains(document.activeElement)) {
       leaveRef.current?.focus();
     }
     setJustLeft(undefined);
+    setMemo("");
     setNoted(undefined);
   }, [justLeft]);
 
@@ -219,14 +179,24 @@ export function RecordPanel({
       void recount();
     };
     const timer = setInterval(() => {
-      if (visible() && koreanDay(Date.now()) !== counts.day) void recount();
+      if (visible() && koreanDay(Date.now()) !== summary.day) void recount();
     }, DAY_CHECK_MS);
     document.addEventListener("visibilitychange", onReturn);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onReturn);
     };
-  }, [recount, counts.day, closeIfOld]);
+  }, [recount, summary.day, closeIfOld]);
+
+  // "로그아웃"처럼 이 화면 밖의 버튼이 버튼 사라진 자리로 올라오기도 한다.
+  // 그래서 무시하는 동안에는 페이지 어디를 눌러도 받지 않는다.
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if (performance.now() < ignoreUntilRef.current) event.preventDefault();
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
 
   const ignoreFor = (ms: number) => {
     ignoreUntilRef.current = performance.now() + ms;
@@ -240,17 +210,17 @@ export function RecordPanel({
 
     if (result.status === "saved") {
       const next =
-        result.counts ?? dropOldYesterday({ ...counts, total: total + 1 });
-      setCounted({ loadId, counts: next });
-      if (result.counts) doubtfulRef.current = false;
+        result.summary ?? dropOldYesterday({ ...summary, total: total + 1 });
+      setLoaded({ loadId, summary: next });
+      if (result.summary) doubtfulRef.current = false;
+      memoDoubtfulRef.current = false;
       setJustLeft({ id: result.id, at: Date.now(), total: next.total });
       ignoreFor(APPEAR_MS);
     } else if (result.status === "other-user") {
-      // 지금 로그인한 사람의 화면으로 바꾼다.
-      router.refresh();
+      reopen();
     } else {
       setNoted({ loadId, problem: result.status });
-      setCounted({ loadId, counts: dropOldYesterday(counts) });
+      setLoaded({ loadId, summary: dropOldYesterday(summary) });
     }
     busyRef.current = false;
     setBusy(undefined);
@@ -270,14 +240,56 @@ export function RecordPanel({
     leaveRef.current?.focus();
     ignoreFor(DOUBLE_TAP_MS);
     setJustLeft(undefined);
+    setMemo("");
     setNoted(undefined);
   }
 
-  function finish() {
-    if (ignored()) return;
-    close();
-    // 취소됐는지 모르는 채로 끝냈으면 횟수를 다시 확인한다.
-    if (doubtfulRef.current) void recount();
+  // 메모를 적었으면 저장하고 끝낸다. 저장하지 못하면 적은 글을 그대로 둔다.
+  async function finish() {
+    if (ignored() || !justLeft) return;
+    const text = memo.trim();
+    if (!text && !memoDoubtfulRef.current) {
+      close();
+      // 취소됐는지 모르는 채로 끝냈으면 횟수를 다시 확인한다.
+      if (doubtfulRef.current) void recount();
+      return;
+    }
+
+    busyRef.current = true;
+    setBusy("memo");
+    setNoted(undefined);
+    requestRef.current++;
+    const result = await saveMemo(userId, justLeft.id, text || null);
+
+    if (result.status === "memo-saved" || result.status === "gone") {
+      const gone = result.status === "gone";
+      close();
+      if (result.summary) {
+        doubtfulRef.current = false;
+        setLoaded({ loadId, summary: result.summary });
+      } else {
+        // 방금 적은 메모가 빠진 목록을 맞는 것처럼 보여 주지 않는다.
+        setLoaded({
+          loadId,
+          summary: dropOldYesterday({ ...summary, memos: null }),
+        });
+        if (gone) doubtfulRef.current = true;
+      }
+      if (gone) setNoted({ loadId, problem: "memo-gone" });
+      else if (!result.summary?.memos) {
+        setNoted({ loadId, problem: "memo-list" });
+      }
+    } else if (result.status === "other-user") {
+      reopen();
+    } else {
+      if (result.status === "unknown") memoDoubtfulRef.current = true;
+      // 글자가 크면 "저장하고 있어요"가 있던 자리에 "취소"가 온다.
+      ignoreFor(APPEAR_MS);
+      setNoted({ loadId, problem: `memo-${result.status}` });
+      setLoaded({ loadId, summary: dropOldYesterday(summary) });
+    }
+    busyRef.current = false;
+    setBusy(undefined);
   }
 
   async function cancel() {
@@ -289,26 +301,24 @@ export function RecordPanel({
     const result = await cancelRecord(userId, justLeft.id);
 
     if (result.status === "cancelled") {
-      setCounted({
+      setLoaded({
         loadId,
-        counts:
-          result.counts ??
-          dropOldYesterday({ ...counts, total: justLeft.total - 1 }),
+        summary:
+          result.summary ??
+          dropOldYesterday({ ...summary, total: justLeft.total - 1 }),
       });
       close();
-      doubtfulRef.current = !result.counts;
-      if (!result.counts) setNoted({ loadId, problem: "count" });
+      doubtfulRef.current = !result.summary;
+      if (!result.summary) setNoted({ loadId, problem: "count" });
     } else if (result.status === "other-user") {
-      router.refresh();
+      reopen();
     } else {
       // 10분이 지났으면 "취소"가 사라지므로 키보드 위치를 "완료"로 옮긴다.
-      if (result.status === "too-late") {
-        finishRef.current?.focus();
-        ignoreFor(APPEAR_MS);
-      }
+      if (result.status === "too-late") finishRef.current?.focus();
+      ignoreFor(APPEAR_MS);
       if (result.status === "unknown") doubtfulRef.current = true;
       setNoted({ loadId, problem: `cancel-${result.status}` });
-      setCounted({ loadId, counts: dropOldYesterday(counts) });
+      setLoaded({ loadId, summary: dropOldYesterday(summary) });
     }
     busyRef.current = false;
     setBusy(undefined);
@@ -345,27 +355,53 @@ export function RecordPanel({
         </button>
       </form>
       {justLeft && (
-        <div className="flex flex-wrap gap-2">
-          <button
-            ref={finishRef}
-            type="button"
-            aria-disabled={busy !== undefined}
-            onClick={finish}
-            className={`flex-1 ${SMALL_BUTTON}`}
-          >
-            완료
-          </button>
-          {problem !== "cancel-too-late" && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void finish();
+          }}
+          className="flex flex-col gap-3"
+        >
+          <label className="flex flex-col gap-1">
+            <span className="flex justify-between">
+              메모 (선택)
+              <span aria-hidden="true">
+                {/* 한글은 조합하는 동안 한 글자 더 들어왔다가 잘린다. */}
+                {Math.min(memo.length, MEMO_MAX)}/{MEMO_MAX}
+              </span>
+            </span>
+            <input
+              ref={memoRef}
+              value={memo}
+              onChange={(event) => setMemo(event.target.value)}
+              readOnly={busy !== undefined}
+              maxLength={MEMO_MAX}
+              autoComplete="off"
+              placeholder="ex. 영상 대신 일찍 잤어요"
+              className="rounded border border-gray-500 px-3 py-2 outline-blue-600 placeholder:text-gray-500 focus-visible:outline-2 focus-visible:outline-offset-2 dark:placeholder:text-gray-400"
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
             <button
-              type="button"
+              ref={finishRef}
+              type="submit"
               aria-disabled={busy !== undefined}
-              onClick={cancel}
               className={`flex-1 ${SMALL_BUTTON}`}
             >
-              {busy === "cancelling" ? "취소하고 있어요" : "취소"}
+              {busy === "memo" ? "저장하고 있어요" : "완료"}
             </button>
-          )}
-        </div>
+            {problem !== "cancel-too-late" && (
+              <button
+                type="button"
+                aria-disabled={busy !== undefined}
+                onClick={cancel}
+                className={`flex-1 ${SMALL_BUTTON}`}
+              >
+                {busy === "cancelling" ? "취소하고 있어요" : "취소"}
+              </button>
+            )}
+          </div>
+        </form>
       )}
       <p role="alert" className="text-red-600 empty:hidden dark:text-red-400">
         {problem && MESSAGES[problem]}
@@ -375,16 +411,26 @@ export function RecordPanel({
           <RetryButton label="횟수 확인하기" onRetry={recount} />
         </div>
       )}
-      {(problem === "logged-out" || problem === "cancel-logged-out") && (
+      {problem === "memo-list" && (
+        <div className="flex flex-col items-start gap-3">
+          <RetryButton label="다시 불러오기" onRetry={recount} />
+        </div>
+      )}
+      {problem && LOGGED_OUT.includes(problem) && (
         <Link
           href="/login"
+          onClick={(event) => {
+            if (justLeft) return; // 적던 메모를 이어서 쓸 수 있게 남겨 둔다
+            event.preventDefault();
+            reopen();
+          }}
           className="self-start rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40"
         >
           로그인하기
         </Link>
       )}
       {/* 앱으로 돌아올 때 생기거나 사라진다. 버튼이 밀려 잘못 누르지 않게 버튼 아래에 둔다. */}
-      {yesterday === null && <p>어제 횟수를 불러오지 못했어요.</p>}
+      {yesterday === null && <p>어제 횟수를 불러오지 못했어요</p>}
       {yesterday !== null && yesterday > 0 && (
         <p>어제 {yesterday}번 참았어요</p>
       )}
@@ -395,6 +441,24 @@ export function RecordPanel({
             <span key={i} data-cell className="size-5 rounded-sm bg-blue-600" />
           ))}
         </div>
+      )}
+      {memos === null && problem !== "memo-list" && (
+        <p>메모를 불러오지 못했어요</p>
+      )}
+      {memos !== null && memos.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="font-bold">최근 메모</h2>
+          <ul className="flex flex-col gap-2">
+            {memos.map(({ id, memo, date }) => (
+              <li key={id}>
+                <p className="text-sm text-gray-600 dark:text-gray-400">
+                  {date}
+                </p>
+                <p className="[overflow-wrap:anywhere]">{memo}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

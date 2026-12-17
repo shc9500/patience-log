@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { countRecords } from "@/lib/records";
+import { loadSummary } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
 import { RecordPanel } from "./record-panel";
 import { RetryButton } from "./retry-button";
@@ -18,8 +18,8 @@ async function Content() {
   const { data } = await supabase.auth.getClaims();
   if (!data) redirect("/login");
 
-  const counts = await countRecords(supabase);
-  if (!counts) {
+  const summary = await loadSummary(supabase);
+  if (!summary) {
     return (
       <div role="alert" className="flex flex-col items-start gap-3">
         <p>기록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</p>
@@ -33,7 +33,7 @@ async function Content() {
     <RecordPanel
       key={data.claims.sub}
       userId={data.claims.sub}
-      serverCounts={counts}
+      serverSummary={summary}
       loadId={crypto.randomUUID()}
     />
   );

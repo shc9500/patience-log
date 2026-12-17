@@ -10,6 +10,7 @@ const PUBLIC_PATHS = [
   "/reset-password",
   "/auth/confirm",
   "/auth/reset",
+  "/auth/logout",
 ];
 
 function copySession(from: NextResponse, to: NextResponse) {

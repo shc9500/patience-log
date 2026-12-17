@@ -1,42 +1,45 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { countRecords, type RecordCounts } from "@/lib/records";
+import { loadSummary, MEMO_MAX, type RecordSummary } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
 
-export type AddRecordResult =
-  // id는 방금 남긴 기록의 번호다. 취소할 때 쓴다.
-  // counts가 null이면 저장은 됐지만 새 횟수를 세지 못한 것이다.
-  | { status: "saved"; id: number; counts: RecordCounts | null }
+// summary가 null이면 저장이나 취소는 됐지만 새 횟수를 세지 못한 것이다.
+type Failure =
+  // DB가 거절해 바뀐 것이 없다.
   | { status: "failed" }
-  // 저장됐는지 알 수 없다. 다시 누르라고 하면 두 번 쌓일 수 있다.
+  // 됐는지 알 수 없다.
   | { status: "unknown" }
   // 다른 탭에서 계정을 바꿔, 화면에 보이는 사람과 로그인한 사람이 다르다.
   | { status: "other-user" };
 
-export type CancelRecordResult =
-  // counts가 null이면 취소는 됐지만 새 횟수를 세지 못한 것이다.
-  | { status: "cancelled"; counts: RecordCounts | null }
+export type CountResult =
+  { status: "counted"; summary: RecordSummary } | Failure;
+// unknown일 때 다시 남기라고 하면 두 번 쌓일 수 있다. id는 방금 남긴 기록의 번호다.
+export type AddResult =
+  { status: "saved"; id: number; summary: RecordSummary | null } | Failure;
+// unknown일 때 다시 해도 같은 기록 하나만 바뀐다.
+export type MemoResult =
+  | { status: "memo-saved"; summary: RecordSummary | null }
+  // 이미 취소돼 메모를 적을 기록이 없다.
+  | { status: "gone"; summary: RecordSummary | null }
+  | Failure;
+export type CancelResult =
+  | { status: "cancelled"; summary: RecordSummary | null }
   // 남긴 지 10분이 지났다.
   | { status: "too-late" }
-  | { status: "failed" }
-  // 취소됐는지 알 수 없다. 다시 취소해도 같은 기록 하나만 지워진다.
-  | { status: "unknown" }
-  | { status: "other-user" };
+  | Failure;
 
 // 이 시간 안에 답이 없으면 기다리지 않는다.
 const TIMEOUT_MS = 5000;
 
-export type CountRecordsResult =
-  | { status: "counted"; counts: RecordCounts }
-  | { status: "failed" }
-  | { status: "other-user" };
-
-const reply = (
-  result: AddRecordResult | CancelRecordResult | CountRecordsResult,
-) => NextResponse.json(result);
+const reply = (result: CountResult | AddResult | MemoResult | CancelResult) =>
+  NextResponse.json(result);
 
 // 400번대 응답은 DB가 거절한 것이라 바뀐 것이 없다. 나머지는 됐는지 알 수 없다.
 const problemOf = (status: number) =>
   status >= 400 && status < 500 ? "failed" : "unknown";
+
+const isRecordId = (id: unknown): id is number =>
+  Number.isSafeInteger(id) && Number(id) > 0;
 
 // 앱으로 돌아왔을 때 횟수를 다시 센다. 하루가 지났으면 "어제"가 가리키는 날이 바뀐다.
 export async function GET(request: NextRequest) {
@@ -47,8 +50,8 @@ export async function GET(request: NextRequest) {
     return reply({ status: "other-user" });
   }
 
-  const counts = await countRecords(supabase);
-  return reply(counts ? { status: "counted", counts } : { status: "failed" });
+  const summary = await loadSummary(supabase);
+  return reply(summary ? { status: "counted", summary } : { status: "failed" });
 }
 
 // "참았다" 하나를 남긴다. 로그인하지 않은 요청은 proxy.ts가 로그인 화면으로 보낸다.
@@ -81,7 +84,43 @@ export async function POST(request: NextRequest) {
   return reply({
     status: "saved",
     id: saved.id,
-    counts: await countRecords(supabase),
+    summary: await loadSummary(supabase),
+  });
+}
+
+// 기록 하나에 메모를 적는다. null이면 메모를 비운다.
+export async function PATCH(request: NextRequest) {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  if (!data) return reply({ status: "failed" });
+
+  const body = await request.json().catch(() => null);
+  if (body?.userId !== data.claims.sub) return reply({ status: "other-user" });
+  const memo = typeof body.memo === "string" ? body.memo.trim() : body.memo;
+  const validMemo =
+    memo === null ||
+    (typeof memo === "string" && memo && [...memo].length <= MEMO_MAX);
+  if (!isRecordId(body.id) || !validMemo) {
+    return reply({ status: "failed" });
+  }
+
+  // 본인 기록인지는 DB 권한(RLS)이 가린다. 아니면 바뀌는 것이 없다.
+  const update = await supabase
+    .from("records")
+    .update({ memo })
+    .eq("id", body.id)
+    .select("id")
+    .abortSignal(AbortSignal.timeout(TIMEOUT_MS));
+
+  if (update.error) {
+    // 오류 설명에 메모 내용이 들어 있을 수 있어 종류만 남긴다.
+    console.error("메모를 저장하지 못함", update.status, update.error.code);
+    return reply({ status: problemOf(update.status) });
+  }
+
+  return reply({
+    status: update.data.length > 0 ? "memo-saved" : "gone",
+    summary: await loadSummary(supabase),
   });
 }
 
@@ -96,7 +135,7 @@ export async function DELETE(request: NextRequest) {
     return reply({ status: "other-user" });
   }
   const id = Number(searchParams.get("id"));
-  if (!Number.isSafeInteger(id) || id <= 0) return reply({ status: "failed" });
+  if (!isRecordId(id)) return reply({ status: "failed" });
 
   // 본인 기록인지, 10분이 지나지 않았는지는 DB 권한(RLS)이 가린다. 아니면 지워지는 것이 없다.
   const deletion = await supabase
@@ -125,5 +164,5 @@ export async function DELETE(request: NextRequest) {
     if (remaining.data.length > 0) return reply({ status: "too-late" });
   }
 
-  return reply({ status: "cancelled", counts: await countRecords(supabase) });
+  return reply({ status: "cancelled", summary: await loadSummary(supabase) });
 }
