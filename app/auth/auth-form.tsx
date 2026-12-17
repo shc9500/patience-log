@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import type { AuthState } from "./actions";
+import { ResendButton } from "./resend-button";
 import {
   checkEmail,
   checkNewPassword,
@@ -33,7 +34,8 @@ type Props = {
   // 이메일 칸이 없을 때 누구의 비밀번호인지 보여 준다.
   accountEmail?: string;
   // 메일을 보낸 뒤 양식 대신 보여 줄 안내. mailGuide는 받는 이메일 바로 뒤에 이어진다.
-  done?: { title: string; mailGuide: string; more: ReactNode };
+  // resend면 인증 메일 다시 보내기를 함께 보여 준다.
+  done?: { title: string; mailGuide: string; more: ReactNode; resend?: boolean };
   // 버튼 바로 위에 더 보여 줄 것. 여기 있는 입력 칸도 함께 보내진다.
   children?: ReactNode;
 };
@@ -164,7 +166,18 @@ function Fields({
           <span className="[overflow-wrap:anywhere]">{state.email}</span>
           {done?.mailGuide}
         </p>
+        {state.resumed && (
+          <p className="font-bold">
+            이미 가입을 시작한 이메일이라 인증 메일을 다시 보냈어요. 처음 가입할 때
+            정한 비밀번호와 동의가 그대로예요. 비밀번호가 기억나지 않으면 인증한
+            뒤 로그인 화면의 &ldquo;비밀번호를 잊었어요&rdquo;로 새로 정해
+            주세요.
+          </p>
+        )}
         {done?.more}
+        {done?.resend && state.email && (
+          <ResendButton email={state.email} justSent />
+        )}
         <button
           type="button"
           onClick={onStartOver}
@@ -319,6 +332,10 @@ function Fields({
       <p role="alert" className={errorClass}>
         {hasError && !state.field ? state.message : null}
       </p>
+      {/* 인증 전이라 로그인하지 못했으면, 그 이메일로 인증 메일을 다시 보낼 수 있게 한다. */}
+      {hasError && state.unconfirmed && state.email && sameEmail && (
+        <ResendButton key={state.email} email={state.email} />
+      )}
       {/* disabled로 막으면 키보드 위치를 잃어서, 모양만 바꾸고 제출은 onSubmit에서 막는다. */}
       <button
         type="submit"

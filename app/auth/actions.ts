@@ -14,9 +14,26 @@ export type AuthState = {
   message?: string;
   // 어느 칸을 고치면 되는지. 입력과 상관없는 오류면 비워 둔다.
   field?: "email" | "password" | "both";
-  // 메일을 보낸 주소
+  // 메일을 보낸 주소. 인증 전이라 로그인하지 못했을 때는 그 주소다.
   email?: string;
+  // 인증 메일을 아직 누르지 않아 로그인하지 못했다. 다시 보내기를 보여 준다.
+  unconfirmed?: boolean;
+  // 이미 가입을 시작한 이메일이라 인증 메일만 다시 보냈다.
+  resumed?: boolean;
 };
+
+export type ResendState =
+  | { status: "sent" }
+  | { status: "error"; message: string };
+
+// 다시 가입한 것인지 가린다. 새로 만든 계정이면 방금 만들어졌다.
+const RESUMED_AFTER_MS = 30 * 1000;
+
+// 인증 메일이 돌아올 주소. 요청한 화면과 같은 사이트로 돌아오게 한다.
+async function confirmRedirect() {
+  const origin = (await headers()).get("origin");
+  return origin ? `${origin}/auth/confirm` : undefined;
+}
 
 function readForm(formData: FormData) {
   return {
@@ -43,13 +60,13 @@ export async function signup(
     fieldError("password", checkNewPassword(password));
   if (invalid) return invalid;
 
-  const origin = (await headers()).get("origin");
+  const emailRedirectTo = await confirmRedirect();
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
     options: {
-      ...(origin && { emailRedirectTo: `${origin}/auth/confirm` }),
+      ...(emailRedirectTo && { emailRedirectTo }),
       // 계정이 생길 때 DB가 이 값을 읽어 동의 여부를 남긴다(create_profile_on_signup).
       data: { allow_operator_view: formData.get("allowOperatorView") === "on" },
     },
@@ -104,7 +121,49 @@ export async function signup(
     }
   }
 
-  return { status: "sent", email };
+  // 인증을 마치지 않은 이메일로 다시 가입하면 Supabase는 처음 계정을 그대로 두고 인증 메일만 다시 보낸다.
+  // 처음 정한 비밀번호와 동의가 그대로라는 것을 알려 준다. 24시간이 지나면 처음 계정은 지워진다.
+  const createdAt = Date.parse(data.user?.created_at ?? "");
+  const resumed = Date.now() - createdAt > RESUMED_AFTER_MS;
+  return { status: "sent", email, resumed };
+}
+
+// 인증 메일을 다시 보낸다. 가입한 적 없거나 이미 인증한 이메일이어도 같은 결과를 보여 준다.
+export async function resendConfirmation(email: string): Promise<ResendState> {
+  const address = email.trim();
+  if (checkEmail(address)) {
+    return { status: "error", message: "이메일 주소를 다시 확인해 주세요" };
+  }
+
+  const emailRedirectTo = await confirmRedirect();
+  const supabase = await createClient();
+  const { error } = await supabase.auth.resend({
+    type: "signup",
+    email: address,
+    options: emailRedirectTo ? { emailRedirectTo } : undefined,
+  });
+
+  if (error) {
+    switch (error.code) {
+      case "over_email_send_rate_limit":
+      case "over_request_rate_limit":
+        return {
+          status: "error",
+          message: "조금 전에 보냈어요. 1분쯤 뒤에 다시 시도해 주세요.",
+        };
+      case "email_address_invalid":
+      case "validation_failed":
+        return { status: "error", message: "이메일 주소를 다시 확인해 주세요" };
+      default:
+        console.error("resend failed", error.code, error.status);
+        return {
+          status: "error",
+          message: "메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요.",
+        };
+    }
+  }
+
+  return { status: "sent" };
 }
 
 export async function login(
@@ -138,7 +197,10 @@ export async function login(
       case "email_not_confirmed":
         return {
           status: "error",
-          message: "받은 메일에서 링크를 눌러 인증을 마쳐 주세요",
+          message:
+            "아직 이메일 인증을 마치지 않았어요. 받은 메일에서 링크를 눌러 주세요.",
+          email,
+          unconfirmed: true,
         };
       case "over_request_rate_limit":
         return {
