@@ -9,10 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { MEMO_MAX, type Entry } from "@/lib/records";
+import { dateOf, MEMO_MAX, type Entry } from "@/lib/records";
+import { DeleteDialog, MemoDialog, type DialogProblem } from "./record-dialog";
 import {
   addRecord,
-  cancelRecord,
+  deleteRecord,
   loadRecords,
   saveMemo,
 } from "./records-client";
@@ -23,8 +24,8 @@ import { Timeline } from "./timeline";
 const DOUBLE_TAP_MS = 1000;
 // "완료"와 "취소"가 나타난 직후에 누른 것은 "참았다"를 이어서 누른 것으로 본다.
 const APPEAR_MS = 500;
-// 남긴 지 이 시간이 지나면 취소할 수 없다. 실제로 막는 것은 DB 권한이다.
-const CANCEL_MS = 10 * 60 * 1000;
+// 남기고 앱을 나갔다가 이 시간이 지나 돌아오면 메모 칸을 닫아, 다음 충동에 바로 남길 수 있게 한다.
+const CLOSE_MS = 10 * 60 * 1000;
 
 const MESSAGES = {
   offline: "남기지 못했어요. 인터넷 연결을 확인한 후 다시 시도해 주세요.",
@@ -37,7 +38,6 @@ const MESSAGES = {
   "cancel-unknown": "취소됐는지 확인하지 못했어요. 다시 취소해 주세요.",
   "cancel-logged-out":
     "로그인이 풀려서 취소하지 못했어요. 다시 로그인해 주세요.",
-  "cancel-too-late": "남긴 지 10분이 지나 취소할 수 없어요",
   "memo-offline":
     "메모를 저장하지 못했어요. 인터넷 연결을 확인한 후 다시 시도해 주세요.",
   "memo-failed": "메모를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
@@ -45,7 +45,7 @@ const MESSAGES = {
     "메모가 저장됐는지 확인하지 못했어요. 완료를 다시 눌러 주세요.",
   "memo-logged-out":
     "로그인이 풀려서 메모를 저장하지 못했어요. 다시 로그인해 주세요.",
-  "memo-gone": "이미 취소된 기록이라 메모를 저장하지 못했어요",
+  "memo-gone": "이미 삭제된 기록이라 메모를 저장하지 못했어요",
   reload: "기록을 확인하지 못했어요. 다시 불러와 주세요.",
 };
 type Problem = keyof typeof MESSAGES;
@@ -78,19 +78,27 @@ export function RecordPanel({
 }) {
   const router = useRouter();
   const [loaded, setLoaded] = useState({ loadId, entries: serverEntries });
-  const [busy, setBusy] = useState<"saving" | "cancelling" | "memo">();
+  const [busy, setBusy] = useState<
+    "saving" | "memo" | "cancelling" | "deleting" | "editing"
+  >();
   const [noted, setNoted] = useState<{ loadId: string; problem: Problem }>();
   // 방금 남긴 기록. "완료"나 "취소"를 누를 때까지 있다.
   const [justLeft, setJustLeft] = useState<{ id: number; at: number }>();
   const [memo, setMemo] = useState("");
+  // 삭제나 메모 수정을 묻는 팝업. 팝업에서 난 문제는 팝업 안에 보여 준다.
+  const [dialog, setDialog] = useState<{
+    kind: "delete" | "memo";
+    entry: Entry;
+  }>();
+  const [dialogProblem, setDialogProblem] = useState<DialogProblem>();
+  const rootRef = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
   const leaveRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const finishRef = useRef<HTMLButtonElement>(null);
   const memoRef = useRef<HTMLInputElement>(null);
   // 이 시각까지는 누른 것을 무시한다. 버튼이 바뀐 자리를 이어서 누르면 엉뚱한 버튼이 눌린다.
   const ignoreUntilRef = useRef(-Infinity);
-  // 취소됐는지 몰라, 화면의 기록이 맞는지 알 수 없다. 다시 불러오면 풀린다.
+  // 삭제나 수정이 됐는지 몰라, 화면의 기록이 맞는지 알 수 없다. 다시 불러오면 풀린다.
   const doubtfulRef = useRef(false);
   // 메모가 저장됐는지 모른다. 글을 지우고 끝내면 저장됐을지 모를 메모도 비운다.
   const memoDoubtfulRef = useRef(false);
@@ -133,7 +141,7 @@ export function RecordPanel({
   // 한참 뒤에 돌아왔으면 "완료"를 누르지 않아도 바로 다시 남길 수 있게 한다.
   const closeIfOld = useCallback(() => {
     if (busyRef.current || !justLeft) return;
-    if (Date.now() - justLeft.at <= CANCEL_MS) return;
+    if (Date.now() - justLeft.at <= CLOSE_MS) return;
     // 적던 메모는 사라지지 않게 그대로 둔다.
     if (memoRef.current?.value.trim()) return;
     setJustLeft(undefined);
@@ -168,6 +176,18 @@ export function RecordPanel({
     if (document.activeElement !== document.body) return;
     (openId ? formRef : leaveRef).current?.focus({ preventScroll: true });
   }, [openId]);
+
+  // 팝업을 닫았는데 키보드 위치를 잃었으면(삭제한 줄의 버튼 등) 기록 영역으로 옮긴다.
+  const dialogOpen = dialog !== undefined;
+  const wasOpenRef = useRef(dialogOpen);
+  useEffect(() => {
+    if (wasOpenRef.current === dialogOpen) return;
+    wasOpenRef.current = dialogOpen;
+    if (dialogOpen || document.activeElement !== document.body) return;
+    rootRef.current
+      ?.closest<HTMLElement>("[data-records]")
+      ?.focus({ preventScroll: true });
+  }, [dialogOpen]);
 
   const ignoreFor = (ms: number) => {
     ignoreUntilRef.current = performance.now() + ms;
@@ -255,14 +275,16 @@ export function RecordPanel({
     }
   }
 
+  // 남긴 직후의 "취소"는 잘못 누른 것을 되돌리는 일이라 묻지 않고 바로 지운다.
+  // 남긴 지 얼마가 지났든 취소할 수 있다.
   async function cancel() {
     if (ignored() || !justLeft) return;
     const { id } = justLeft;
     begin("cancelling");
-    const result = await cancelRecord(userId, id);
+    const result = await deleteRecord(userId, id);
     end();
 
-    if (result.status === "cancelled") {
+    if (result.status === "deleted") {
       doubtfulRef.current = false;
       change(entries.filter((e) => e.id !== id));
       close();
@@ -270,16 +292,74 @@ export function RecordPanel({
     } else if (result.status === "other-user") {
       reopen();
     } else {
-      // 10분이 지났으면 "취소"가 사라지므로 키보드 위치를 "완료"로 옮긴다.
-      if (result.status === "too-late") finishRef.current?.focus();
       if (result.status === "unknown") doubtfulRef.current = true;
       ignoreFor(APPEAR_MS);
       setNoted({ loadId, problem: `cancel-${result.status}` });
     }
   }
 
+  function openDialog(kind: "delete" | "memo", entry: Entry) {
+    if (ignored()) return;
+    setDialogProblem(undefined);
+    setDialog({ kind, entry });
+  }
+
+  function closeDialog() {
+    if (busyRef.current) return;
+    ignoreFor(APPEAR_MS);
+    setDialog(undefined);
+    setDialogProblem(undefined);
+    // 됐는지 모르는 채로 닫았거나 로그인이 풀렸으면 다시 불러와 확인한다.
+    if (dialogProblem) void reload();
+  }
+
+  async function remove(entry: Entry) {
+    if (ignored()) return;
+    begin("deleting");
+    setDialogProblem(undefined);
+    const result = await deleteRecord(userId, entry.id);
+    end();
+
+    if (result.status === "deleted") {
+      doubtfulRef.current = false;
+      change(entries.filter((e) => e.id !== entry.id));
+      setDialog(undefined);
+      void reload();
+    } else if (result.status === "other-user") {
+      reopen();
+    } else {
+      if (result.status === "unknown") doubtfulRef.current = true;
+      setDialogProblem(result.status);
+    }
+  }
+
+  async function editMemo(entry: Entry, text: string | null) {
+    if (ignored()) return;
+    begin("editing");
+    setDialogProblem(undefined);
+    const result = await saveMemo(userId, entry.id, text);
+    end();
+
+    if (result.status === "memo-saved") {
+      change(entries.map((e) => (e.id === entry.id ? { ...e, memo: text } : e)));
+      setDialog(undefined);
+      void reload();
+    } else if (result.status === "gone") {
+      change(entries.filter((e) => e.id !== entry.id));
+      setDialog(undefined);
+      setNoted({ loadId, problem: "memo-gone" });
+      void reload();
+    } else if (result.status === "other-user") {
+      reopen();
+    } else {
+      if (result.status === "unknown") doubtfulRef.current = true;
+      setDialogProblem(result.status);
+    }
+  }
+
   return (
     <div
+      ref={rootRef}
       className="flex flex-1 flex-col gap-6"
       onKeyDown={(event) => {
         // Enter를 누르고 있으면 계속 눌린 것으로 들어온다. 처음 한 번만 받는다.
@@ -294,7 +374,38 @@ export function RecordPanel({
         )}
       </div>
 
-      <Timeline entries={entries} />
+      <Timeline
+        entries={entries}
+        lockedId={justLeft?.id}
+        disabled={busy !== undefined}
+        onEdit={(entry) => openDialog("memo", entry)}
+        onDelete={(entry) => openDialog("delete", entry)}
+      />
+
+      {dialog?.kind === "delete" && (
+        <DeleteDialog
+          entry={dialog.entry}
+          total={total}
+          dayTotal={
+            entries.filter(
+              (e) => dateOf(e.created_at) === dateOf(dialog.entry.created_at),
+            ).length
+          }
+          busy={busy === "deleting"}
+          problem={dialogProblem}
+          onConfirm={() => void remove(dialog.entry)}
+          onClose={closeDialog}
+        />
+      )}
+      {dialog?.kind === "memo" && (
+        <MemoDialog
+          entry={dialog.entry}
+          busy={busy === "editing"}
+          problem={dialogProblem}
+          onConfirm={(text) => void editMemo(dialog.entry, text)}
+          onClose={closeDialog}
+        />
+      )}
 
       {/* 기록이 많아도 바로 누를 수 있게 화면 아래에 붙여 둔다. */}
       <div
@@ -355,23 +466,20 @@ export function RecordPanel({
             </label>
             <div className="flex flex-wrap gap-2">
               <button
-                ref={finishRef}
                 type="submit"
                 aria-disabled={busy !== undefined}
                 className={`flex-1 ${SMALL_BUTTON}`}
               >
                 {busy === "memo" ? "저장하고 있어요" : "완료"}
               </button>
-              {problem !== "cancel-too-late" && (
-                <button
-                  type="button"
-                  aria-disabled={busy !== undefined}
-                  onClick={cancel}
-                  className={`flex-1 ${SMALL_BUTTON}`}
-                >
-                  {busy === "cancelling" ? "취소하고 있어요" : "취소"}
-                </button>
-              )}
+              <button
+                type="button"
+                aria-disabled={busy !== undefined}
+                onClick={cancel}
+                className={`flex-1 ${SMALL_BUTTON}`}
+              >
+                {busy === "cancelling" ? "취소하고 있어요" : "취소"}
+              </button>
             </div>
           </form>
         ) : (

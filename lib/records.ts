@@ -52,7 +52,7 @@ export async function loadEntries(
 // 서버와 폰의 시간대 설정과 상관없이 같은 글자가 나오게 직접 계산한다.
 const inKorea = (time: string) => new Date(Date.parse(time) + KST_MS);
 
-const dateOf = (time: string) =>
+export const dateOf = (time: string) =>
   inKorea(time).toISOString().slice(2, 10).replaceAll("-", ".");
 
 export function timeOf(time: string) {

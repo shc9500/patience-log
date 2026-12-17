@@ -1,6 +1,6 @@
 import type {
   AddResult,
-  CancelResult,
+  DeleteResult,
   LoadResult,
   MemoResult,
 } from "./api/records/route";
@@ -55,5 +55,5 @@ export const addRecord = (userId: string) =>
 export const saveMemo = (userId: string, id: number, memo: string | null) =>
   change<MemoResult>("/api/records", "PATCH", { userId, id, memo });
 
-export const cancelRecord = (userId: string, id: number) =>
-  change<CancelResult>(`/api/records?userId=${userId}&id=${id}`, "DELETE");
+export const deleteRecord = (userId: string, id: number) =>
+  change<DeleteResult>(`/api/records?userId=${userId}&id=${id}`, "DELETE");

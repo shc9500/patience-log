@@ -16,19 +16,16 @@ export type AddResult = { status: "saved"; entry: Entry } | Failure;
 // unknown일 때 다시 해도 같은 기록 하나만 바뀐다.
 export type MemoResult =
   | { status: "memo-saved" }
-  // 이미 취소돼 메모를 적을 기록이 없다.
+  // 이미 삭제돼 메모를 적을 기록이 없다.
   | { status: "gone" }
   | Failure;
-export type CancelResult =
-  | { status: "cancelled" }
-  // 남긴 지 10분이 지났다.
-  | { status: "too-late" }
-  | Failure;
+// unknown일 때 다시 해도 같은 기록 하나만 지워진다. 이미 없으면 지워진 것으로 본다.
+export type DeleteResult = { status: "deleted" } | Failure;
 
 // 이 시간 안에 답이 없으면 기다리지 않는다.
 const TIMEOUT_MS = 5000;
 
-const reply = (result: LoadResult | AddResult | MemoResult | CancelResult) =>
+const reply = (result: LoadResult | AddResult | MemoResult | DeleteResult) =>
   NextResponse.json(result);
 
 // 400번대 응답은 DB가 거절한 것이라 바뀐 것이 없다. 나머지는 됐는지 알 수 없다.
@@ -114,7 +111,7 @@ export async function PATCH(request: NextRequest) {
   return reply({ status: update.data.length > 0 ? "memo-saved" : "gone" });
 }
 
-// 방금 남긴 기록 하나를 취소한다.
+// 기록 하나를 삭제한다. 남긴 직후의 "취소"도 이것을 쓴다.
 export async function DELETE(request: NextRequest) {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
@@ -127,32 +124,18 @@ export async function DELETE(request: NextRequest) {
   const id = Number(searchParams.get("id"));
   if (!isRecordId(id)) return reply({ status: "failed" });
 
-  // 본인 기록인지, 10분이 지나지 않았는지는 DB 권한(RLS)이 가린다. 아니면 지워지는 것이 없다.
-  const deletion = await supabase
+  // 본인 기록인지는 DB 권한(RLS)이 가린다. 아니면 지워지는 것이 없다.
+  // 지워진 것이 없으면 앞서 보낸 삭제나 다른 기기에서 이미 지운 것이다.
+  const { error, status } = await supabase
     .from("records")
     .delete()
     .eq("id", id)
-    .select("id")
     .abortSignal(AbortSignal.timeout(TIMEOUT_MS));
 
-  if (deletion.error) {
-    console.error("기록을 취소하지 못함", deletion.error);
-    return reply({ status: problemOf(deletion.status) });
+  if (error) {
+    console.error("기록을 삭제하지 못함", error);
+    return reply({ status: problemOf(status) });
   }
 
-  if (deletion.data.length === 0) {
-    // 기록이 남아 있으면 10분이 지난 것이고, 없으면 앞서 보낸 취소가 이미 된 것이다.
-    const remaining = await supabase
-      .from("records")
-      .select("id")
-      .eq("id", id)
-      .abortSignal(AbortSignal.timeout(TIMEOUT_MS));
-    if (remaining.error) {
-      console.error("취소됐는지 확인하지 못함", remaining.error);
-      return reply({ status: "unknown" });
-    }
-    if (remaining.data.length > 0) return reply({ status: "too-late" });
-  }
-
-  return reply({ status: "cancelled" });
+  return reply({ status: "deleted" });
 }
