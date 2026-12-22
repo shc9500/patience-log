@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { loadEntries } from "@/lib/records";
+import { loadEntries, todayInKorea } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
 import { RecordPanel } from "./record-panel";
 import { RetryButton } from "./retry-button";
@@ -38,6 +38,7 @@ async function Content() {
       key={data.claims.sub}
       userId={data.claims.sub}
       serverEntries={entries}
+      serverToday={todayInKorea()}
       loadId={crypto.randomUUID()}
     />
   );

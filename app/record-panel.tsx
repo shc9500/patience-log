@@ -19,6 +19,7 @@ import {
 } from "./records-client";
 import { RetryButton } from "./retry-button";
 import { Timeline } from "./timeline";
+import { TraceDialog } from "./trace-dialog";
 
 // 빠르게 두 번 누른 것은 한 번으로 본다.
 const DOUBLE_TAP_MS = 1000;
@@ -69,10 +70,13 @@ const SMALL_BUTTON =
 export function RecordPanel({
   userId,
   serverEntries,
+  serverToday,
   loadId,
 }: {
   userId: string;
   serverEntries: Entry[];
+  // 서버에서 그릴 때의 오늘 날짜(26.12.17)
+  serverToday: string;
   // 서버에서 기록을 불러올 때마다 바뀐다. 화면에서 고친 목록이 옛것인지 가린다.
   loadId: string;
 }) {
@@ -83,7 +87,12 @@ export function RecordPanel({
   >();
   const [noted, setNoted] = useState<{ loadId: string; problem: Problem }>();
   // 방금 남긴 기록. "완료"나 "취소"를 누를 때까지 있다.
-  const [justLeft, setJustLeft] = useState<{ id: number; at: number }>();
+  // 기록은 이미 저장됐고, 먼저 참을 인(忍)을 따라 그린 뒤(tracing) 메모 칸으로 넘어간다.
+  const [justLeft, setJustLeft] = useState<{
+    id: number;
+    at: number;
+    tracing: boolean;
+  }>();
   const [memo, setMemo] = useState("");
   // 삭제나 메모 수정을 묻는 팝업. 팝업에서 난 문제는 팝업 안에 보여 준다.
   const [dialog, setDialog] = useState<{
@@ -168,7 +177,8 @@ export function RecordPanel({
 
   // "참았다"와 메모 칸은 같은 자리에서 서로 바뀐다.
   // 누른 버튼이 사라져 키보드 위치를 잃었으면 새로 나온 것으로 옮긴다.
-  const openId = justLeft?.id;
+  // 따라 그리는 동안에는 그 창이 키보드 위치를 갖고 있다.
+  const openId = justLeft?.tracing ? undefined : justLeft?.id;
   const lastOpenIdRef = useRef(openId);
   useLayoutEffect(() => {
     if (lastOpenIdRef.current === openId) return;
@@ -213,7 +223,7 @@ export function RecordPanel({
 
     if (result.status === "saved") {
       change([result.entry, ...entries]);
-      setJustLeft({ id: result.entry.id, at: Date.now() });
+      setJustLeft({ id: result.entry.id, at: Date.now(), tracing: true });
       memoDoubtfulRef.current = false;
       ignoreFor(APPEAR_MS);
       // 새 기록은 맨 위에 생긴다.
@@ -231,6 +241,14 @@ export function RecordPanel({
     ignoreFor(DOUBLE_TAP_MS);
     begin("saving");
     void leave();
+  }
+
+  // 다 그렸거나 "넘기기"를 눌렀다. 기록은 이미 남아 있어 저장할 것은 없다.
+  function finishTracing() {
+    if (ignored() || !justLeft) return;
+    // 누른 자리에 메모 칸의 버튼이 나온다.
+    ignoreFor(APPEAR_MS);
+    setJustLeft({ ...justLeft, tracing: false });
   }
 
   function close() {
@@ -370,12 +388,13 @@ export function RecordPanel({
         {total === 0 ? (
           <p>아직 기록이 없어요. 참아 낸 순간을 첫 기록으로 남겨 보세요.</p>
         ) : (
-          <p className="text-2xl font-bold">지금까지 {total}번 참았어요</p>
+          <p className="text-2xl font-bold">지금까지 총 {total}번 참았어요</p>
         )}
       </div>
 
       <Timeline
         entries={entries}
+        serverToday={serverToday}
         lockedId={justLeft?.id}
         disabled={busy !== undefined}
         onEdit={(entry) => openDialog("memo", entry)}
@@ -406,6 +425,8 @@ export function RecordPanel({
           onClose={closeDialog}
         />
       )}
+
+      {justLeft?.tracing && <TraceDialog onDone={finishTracing} />}
 
       {/* 기록이 많아도 바로 누를 수 있게 화면 아래에 붙여 둔다. */}
       <div

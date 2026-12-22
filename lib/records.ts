@@ -55,6 +55,20 @@ const inKorea = (time: string) => new Date(Date.parse(time) + KST_MS);
 export const dateOf = (time: string) =>
   inKorea(time).toISOString().slice(2, 10).replaceAll("-", ".");
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DAY_NAMES = ["오늘", "어제", "그저께"];
+const dayNumber = (date: string) =>
+  Date.parse(`20${date.replaceAll(".", "-")}`) / DAY_MS;
+
+export const todayInKorea = () => dateOf(new Date().toISOString());
+
+// 다음 자정(한국 시간)까지 남은 시간
+export const msToMidnight = () => DAY_MS - ((Date.now() + KST_MS) % DAY_MS);
+
+// 오늘, 어제, 그저께만 이름이 있다. 그보다 오래된 날은 날짜만 보여 준다.
+export const dayNameOf = (date: string, today: string): string | undefined =>
+  DAY_NAMES[dayNumber(today) - dayNumber(date)];
+
 export function timeOf(time: string) {
   const date = inKorea(time);
   const hours = date.getUTCHours();

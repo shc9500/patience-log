@@ -12,10 +12,10 @@ import {
 } from "react";
 import type { AuthState } from "./actions";
 import { ResendButton } from "./resend-button";
+import { Terms } from "./terms";
 import {
   checkEmail,
   checkNewPassword,
-  hasNonEnglish,
   missingPasswordLength,
   normalizeEmail,
   PASSWORD_RULE,
@@ -36,6 +36,8 @@ type Props = {
   // 메일을 보낸 뒤 양식 대신 보여 줄 안내. mailGuide는 받는 이메일 바로 뒤에 이어진다.
   // resend면 인증 메일 다시 보내기를 함께 보여 준다.
   done?: { title: string; mailGuide: string; more: ReactNode; resend?: boolean };
+  // 약관에 동의해야 보낼 수 있다.
+  terms?: boolean;
   // 버튼 바로 위에 더 보여 줄 것. 여기 있는 입력 칸도 함께 보내진다.
   children?: ReactNode;
 };
@@ -48,24 +50,21 @@ const inputClass = `rounded border border-gray-500 bg-transparent px-3 py-2 plac
 // 입력한 값의 상태. 셋 중 하나만 보여 준다.
 type Check = { error?: string | null; valid?: string; hint?: string };
 
+// 입력하는 동안에는 맞는지 틀린지 말하지 않는다. 다 입력하고 칸을 떠나거나(left) 버튼을 누르면 알려 준다.
 function checkEmailField(email: string, left: boolean): Check {
-  if (!email.trim()) return {};
+  if (!left || !email.trim()) return {};
   const error = checkEmail(email);
-  if (!error) return { valid: "이메일 형식이 맞아요" };
-  // 아직 입력하고 있으면 오류로 보지 않는다.
-  return left || hasNonEnglish(email)
-    ? { error }
-    : { hint: "이메일 주소를 끝까지 입력해 주세요" };
+  return error ? { error } : { valid: "이메일 형식이 맞아요" };
 }
 
 function checkPasswordField(password: string, left: boolean): Check {
   if (!password) return { hint: PASSWORD_RULE };
+  if (!left) {
+    const missing = missingPasswordLength(password);
+    return { hint: missing > 0 ? `${missing}자 더 입력해 주세요` : PASSWORD_RULE };
+  }
   const error = checkNewPassword(password);
-  if (!error) return { valid: "사용할 수 있는 비밀번호예요" };
-  const missing = missingPasswordLength(password);
-  return missing > 0 && !left
-    ? { hint: `${missing}자 더 입력해 주세요` }
-    : { error };
+  return error ? { error } : { valid: "사용할 수 있는 비밀번호예요" };
 }
 
 // 안내가 바뀌어도 아래 칸이 밀리지 않게 한 줄 자리를 늘 비워 둔다.
@@ -120,6 +119,7 @@ function Fields({
   defaultEmail = "",
   accountEmail,
   done,
+  terms = false,
   children,
   focusEmail,
   onStartOver,
@@ -130,7 +130,7 @@ function Fields({
   // 칸의 값은 브라우저가 갖고 있고, 여기에는 안내를 보여 주려고 옮겨 적는다.
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  // 한 번이라도 입력하고 떠난 칸. 그때부터 틀린 값을 오류로 보여 준다.
+  // 입력을 마치고 떠난 칸. 다시 고치기 시작하면 떠날 때까지 안내를 거둔다.
   const [left, setLeft] = useState({ email: false, password: false });
   const [edited, setEdited] = useState({ email: false, password: false });
   // 마지막으로 보낸 값. 서버가 알려 준 오류는 이 값일 때만 보여 준다.
@@ -139,6 +139,9 @@ function Fields({
     email: string;
     password: string;
   } | null>(null);
+  // 약관에 동의하지 않고 버튼을 눌렀다.
+  const [termsMissing, setTermsMissing] = useState(false);
+  const termsRef = useRef<HTMLInputElement>(null);
   const emailMessageId = useId();
   const passwordMessageId = useId();
   const emailRef = useRef<HTMLInputElement>(null);
@@ -241,6 +244,25 @@ function Fields({
         }
         setEmail(values.email);
         setPassword(values.password);
+        // 버튼을 누른 것도 입력을 마친 것이다. Enter로 보내면 칸을 떠나지 않은 채일 수 있다.
+        setLeft({ email: true, password: true });
+        const notAgreed = terms && !formData.has("agreeTerms");
+        setTermsMissing(notAgreed);
+        const wrong =
+          values.email.trim() && fields !== "password" && checkEmail(values.email)
+            ? emailRef
+            : values.password &&
+                passwordAutoComplete === "new-password" &&
+                checkNewPassword(values.password)
+              ? passwordRef
+              : // 빈칸이 있으면 서버가 그 칸을 먼저 알려 준다.
+                notAgreed && values.email.trim() && values.password
+                ? termsRef
+                : null;
+        if (wrong) {
+          wrong.current?.focus();
+          return;
+        }
         setSubmitted(values);
         startTransition(() => formAction(formData));
       }}
@@ -274,6 +296,7 @@ function Fields({
               onChange={(event) => {
                 setEmail(event.target.value);
                 setEdited((v) => ({ ...v, email: true }));
+                setLeft((v) => ({ ...v, email: false }));
               }}
               onBlur={(event) => {
                 if (event.target.value) setLeft((v) => ({ ...v, email: true }));
@@ -303,6 +326,7 @@ function Fields({
               onChange={(event) => {
                 setPassword(event.target.value);
                 setEdited((v) => ({ ...v, password: true }));
+                setLeft((v) => ({ ...v, password: false }));
               }}
               onBlur={(event) => {
                 if (event.target.value)
@@ -327,6 +351,13 @@ function Fields({
         }}
       >
         {children}
+        {terms && (
+          <Terms
+            checkboxRef={termsRef}
+            missing={termsMissing}
+            onChange={() => setTermsMissing(false)}
+          />
+        )}
       </div>
       {/* 칸과 상관없는 오류는 누른 자리에서 보이게 버튼 바로 위에 둔다. */}
       <p role="alert" className={errorClass}>

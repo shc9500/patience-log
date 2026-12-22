@@ -21,6 +21,14 @@ async function Content({
       <section className="flex flex-col gap-2">
         <h2 className="font-bold">내 계정</h2>
         <p className="[overflow-wrap:anywhere]">{data.claims.email}</p>
+        <form action="/auth/logout" method="post">
+          <button
+            type="submit"
+            className="cursor-pointer rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40"
+          >
+            로그아웃
+          </button>
+        </form>
       </section>
 
       <section className="flex flex-col gap-2">

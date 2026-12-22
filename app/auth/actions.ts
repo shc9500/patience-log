@@ -57,7 +57,14 @@ export async function signup(
 
   const invalid =
     fieldError("email", checkEmail(email)) ??
-    fieldError("password", checkNewPassword(password));
+    fieldError("password", checkNewPassword(password)) ??
+    // 화면에서 먼저 확인하지만, 동의 없이 가입되지 않게 한 번 더 막는다.
+    fieldError(
+      undefined,
+      formData.get("agreeTerms") === "on"
+        ? null
+        : "서비스 이용 약관에 동의해 주세요",
+    );
   if (invalid) return invalid;
 
   const emailRedirectTo = await confirmRedirect();
@@ -67,8 +74,8 @@ export async function signup(
     password,
     options: {
       ...(emailRedirectTo && { emailRedirectTo }),
-      // 계정이 생길 때 DB가 이 값을 읽어 동의 여부를 남긴다(create_profile_on_signup).
-      data: { allow_operator_view: formData.get("allowOperatorView") === "on" },
+      // 약관에 운영자 열람이 들어 있다. 계정이 생길 때 DB가 이 값을 읽어 동의한 시각을 남긴다(create_profile_on_signup).
+      data: { allow_operator_view: true },
     },
   });
 

@@ -7,17 +7,31 @@ export const BUTTON =
   "flex-1 cursor-pointer rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40 aria-disabled:cursor-default aria-disabled:border-gray-400 aria-disabled:bg-transparent aria-disabled:text-gray-500 dark:aria-disabled:border-gray-600 dark:aria-disabled:text-gray-400";
 export const DANGER_BUTTON =
   "flex-1 cursor-pointer rounded bg-red-600 px-3 py-2 font-bold text-white outline-blue-600 hover:bg-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-red-900 aria-disabled:cursor-default aria-disabled:bg-gray-500";
+// 바텀시트 맨 아래에 하나만 두는 버튼
+export const MAIN_BUTTON =
+  "w-full cursor-pointer rounded bg-blue-600 px-3 py-3 font-bold text-white outline-blue-600 hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-blue-900 aria-disabled:cursor-default aria-disabled:bg-gray-500";
 
-// 한 번 더 묻는 팝업. 화면에 그려지면 열리고, 빠지면 닫힌다.
+const POPUP = "m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] rounded-lg p-6";
+// 화면 아래에서 올라온다. 폰 아래쪽의 홈 막대에 버튼이 가리지 않게 여백을 더 둔다.
+const SHEET =
+  "mx-auto mt-auto mb-0 max-h-[calc(100dvh-2rem)] w-full rounded-t-2xl p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] transition-transform duration-300 ease-out motion-reduce:transition-none starting:open:translate-y-full";
+
+// 화면 위에 띄우는 창. 화면에 그려지면 열리고, 빠지면 닫힌다.
 export function Modal({
   title,
   busy,
   onClose,
+  sheet = false,
+  closeButton = false,
   children,
 }: {
   title: string;
   busy: boolean;
   onClose: () => void;
+  // 가운데 팝업 대신 아래에서 올라오는 바텀시트로 보여 준다.
+  sheet?: boolean;
+  // 오른쪽 위에 X 버튼을 둔다.
+  closeButton?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -27,8 +41,33 @@ export function Modal({
   useLayoutEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
+    // 그냥 두면 맨 앞의 X 버튼에 키보드 위치가 간다.
+    dialog?.querySelector<HTMLElement>("[data-first-focus]")?.focus();
     return () => dialog?.close();
   }, []);
+
+  // 폰 키보드가 올라오면 바텀시트 아래쪽이 가려진다. 가려진 높이만큼 위로 올린다.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    const viewport = window.visualViewport;
+    if (!sheet || !dialog || !viewport) return;
+    const lift = () => {
+      // 손가락으로 화면을 확대한 것은 키보드가 아니다.
+      const hidden =
+        viewport.scale > 1
+          ? 0
+          : window.innerHeight - viewport.height - viewport.offsetTop;
+      dialog.style.marginBottom = hidden > 0 ? `${hidden}px` : "";
+      dialog.style.maxHeight = hidden > 0 ? `${viewport.height - 16}px` : "";
+    };
+    lift();
+    viewport.addEventListener("resize", lift);
+    viewport.addEventListener("scroll", lift);
+    return () => {
+      viewport.removeEventListener("resize", lift);
+      viewport.removeEventListener("scroll", lift);
+    };
+  }, [sheet]);
 
   return (
     <dialog
@@ -39,12 +78,31 @@ export function Modal({
         event.preventDefault();
         if (!busy) onClose();
       }}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-lg bg-background p-6 text-foreground backdrop:bg-black/50"
+      className={`max-w-sm overflow-y-auto bg-background text-foreground backdrop:bg-black/50 ${sheet ? SHEET : POPUP}`}
     >
       <div className="flex flex-col gap-4">
-        <h2 id={titleId} className="text-lg font-bold">
-          {title}
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 id={titleId} className="text-lg font-bold">
+            {title}
+          </h2>
+          {closeButton && (
+            <button
+              type="button"
+              aria-label="닫기"
+              aria-disabled={busy}
+              onClick={() => busy || onClose()}
+              className="-my-2 -mr-3 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:-outline-offset-2 active:bg-gray-500/40 aria-disabled:cursor-default aria-disabled:bg-transparent aria-disabled:text-gray-500"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="size-6 fill-none stroke-current stroke-2"
+              >
+                <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
         {children}
       </div>
     </dialog>
