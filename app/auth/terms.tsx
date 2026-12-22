@@ -3,12 +3,13 @@
 import { useId, useState, type RefObject } from "react";
 import { MAIN_BUTTON, Modal } from "../modal";
 
-// 동의한 뒤에는 바꿀 수 없다. 저장하는 것이나 운영자가 보는 것이 바뀌면 이 문구부터 고친다.
+// 저장하는 것이나 운영자가 보는 것이 바뀌면 이 문구부터 고친다.
+// 운영자 열람을 알리는 줄을 지우면 그 동의도 저장하지 않는다(actions.ts의 signup). 알리지 않은 것은 동의가 아니다.
 function Details() {
   return (
     <div className="flex flex-col gap-4 text-sm">
       <section className="flex flex-col gap-1">
-        <h3 className="font-bold">저장하는 것</h3>
+        <h3 className="font-bold">저장하고 사용하는 것</h3>
         <ul className="list-disc pl-5">
           <li>이메일: 로그인할 때 사용해요</li>
           <li>
@@ -17,19 +18,10 @@ function Details() {
           <li>
             앱을 연 시각: 기록이 참는 데 도움이 됐는지 계산할 때 사용해요
           </li>
-          <li>탈퇴하면 모두 지워지고 되돌릴 수 없어요</li>
-        </ul>
-      </section>
-      <section className="flex flex-col gap-1">
-        <h3 className="font-bold">운영자가 내 기록을 보는 것</h3>
-        <ul className="list-disc pl-5">
-          <li>보는 것: 이메일, “참았다”를 남긴 시각, 메모 내용</li>
-          <li>보는 기간: 테스트 기간 동안</li>
-          <li>보는 이유: 누구에게 무엇을 물어볼지 고르려고</li>
           <li>
-            동의하면 나중에 바꿀 수 없어요. 그만 보여 주려면 탈퇴해서 기록을
-            모두 지워야 해요.
+            운영자는 서비스 개선을 위해 이메일과 기록(시각, 메모)을 볼 수 있어요
           </li>
+          <li>탈퇴하면 모두 지워지고 되돌릴 수 없어요</li>
         </ul>
       </section>
     </div>

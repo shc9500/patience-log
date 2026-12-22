@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { loadEntries, todayInKorea } from "@/lib/records";
 import { createClient } from "@/lib/supabase/server";
+import { Header } from "./header";
 import { RecordPanel } from "./record-panel";
 import { RetryButton } from "./retry-button";
 
@@ -25,9 +26,12 @@ async function Content() {
   const entries = await loadEntries(supabase);
   if (!entries) {
     return (
-      <div role="alert" className="flex flex-col items-start gap-3">
-        <p>기록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</p>
-        <RetryButton />
+      <div className="flex flex-col gap-6">
+        <Header />
+        <div role="alert" className="flex flex-col items-start gap-3">
+          <p>기록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.</p>
+          <RetryButton />
+        </div>
       </div>
     );
   }

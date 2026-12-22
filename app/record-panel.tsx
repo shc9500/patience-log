@@ -5,11 +5,17 @@ import { useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { dateOf, MEMO_MAX, type Entry } from "@/lib/records";
+import { FirstNudge } from "./first-nudge";
+import { Header } from "./header";
+import { Celebration } from "./medals/celebration";
+import { medalAt } from "./medals/data";
+import { CloseButton, MAIN_BUTTON } from "./modal";
 import { DeleteDialog, MemoDialog, type DialogProblem } from "./record-dialog";
 import {
   addRecord,
@@ -18,27 +24,24 @@ import {
   saveMemo,
 } from "./records-client";
 import { RetryButton } from "./retry-button";
+import { Sages } from "./sages";
 import { Timeline } from "./timeline";
 import { TraceDialog } from "./trace-dialog";
 
 // 빠르게 두 번 누른 것은 한 번으로 본다.
 const DOUBLE_TAP_MS = 1000;
-// "완료"와 "취소"가 나타난 직후에 누른 것은 "참았다"를 이어서 누른 것으로 본다.
+// 버튼이 바뀐 직후에 누른 것은 "참았다"를 이어서 누른 것으로 본다.
 const APPEAR_MS = 500;
 // 남기고 앱을 나갔다가 이 시간이 지나 돌아오면 메모 칸을 닫아, 다음 충동에 바로 남길 수 있게 한다.
 const CLOSE_MS = 10 * 60 * 1000;
+// 토스트를 보여 주는 시간
+const TOAST_MS = 4000;
 
 const MESSAGES = {
   offline: "남기지 못했어요. 인터넷 연결을 확인한 후 다시 시도해 주세요.",
   failed: "남기지 못했어요. 잠시 후 다시 시도해 주세요.",
   unknown: "남겼는지 확인하지 못했어요. 기록을 다시 불러와 주세요.",
   "logged-out": "로그인이 풀려서 남기지 못했어요. 다시 로그인해 주세요.",
-  "cancel-offline":
-    "취소하지 못했어요. 인터넷 연결을 확인한 후 다시 시도해 주세요.",
-  "cancel-failed": "취소하지 못했어요. 잠시 후 다시 시도해 주세요.",
-  "cancel-unknown": "취소됐는지 확인하지 못했어요. 다시 취소해 주세요.",
-  "cancel-logged-out":
-    "로그인이 풀려서 취소하지 못했어요. 다시 로그인해 주세요.",
   "memo-offline":
     "메모를 저장하지 못했어요. 인터넷 연결을 확인한 후 다시 시도해 주세요.",
   "memo-failed": "메모를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.",
@@ -51,11 +54,7 @@ const MESSAGES = {
 };
 type Problem = keyof typeof MESSAGES;
 
-const LOGGED_OUT: Problem[] = [
-  "logged-out",
-  "cancel-logged-out",
-  "memo-logged-out",
-];
+const LOGGED_OUT: Problem[] = ["logged-out", "memo-logged-out"];
 
 // 기록을 다시 불러왔으면 더는 맞지 않는 안내다. 기록을 확인했고 로그인도 되어 있다.
 const SOLVED_BY_RELOAD: Problem[] = ["unknown", "reload", ...LOGGED_OUT];
@@ -63,9 +62,6 @@ const SOLVED_BY_RELOAD: Problem[] = ["unknown", "reload", ...LOGGED_OUT];
 // 지금 로그인한 사람의 화면(없으면 로그인 화면)을 연다.
 // 이전 사람의 메모가 브라우저에 남지 않게 페이지 전체를 새로 연다.
 const reopen = () => window.location.replace("/");
-
-const SMALL_BUTTON =
-  "cursor-pointer rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40 aria-disabled:cursor-default aria-disabled:border-gray-400 aria-disabled:bg-transparent aria-disabled:text-gray-500 dark:aria-disabled:border-gray-600 dark:aria-disabled:text-gray-400";
 
 export function RecordPanel({
   userId,
@@ -83,23 +79,26 @@ export function RecordPanel({
   const router = useRouter();
   const [loaded, setLoaded] = useState({ loadId, entries: serverEntries });
   const [busy, setBusy] = useState<
-    "saving" | "memo" | "cancelling" | "deleting" | "editing"
+    "saving" | "memo" | "deleting" | "editing"
   >();
   const [noted, setNoted] = useState<{ loadId: string; problem: Problem }>();
-  // 방금 남긴 기록. "완료"나 "취소"를 누를 때까지 있다.
-  // 기록은 이미 저장됐고, 먼저 참을 인(忍)을 따라 그린 뒤(tracing) 메모 칸으로 넘어간다.
+  // 방금 남긴 기록. "완료"나 X를 누를 때까지 있다.
+  // 기록은 이미 저장됐다. 참을 인(忍)을 따라 그리고(trace), 메달을 받는 횟수면 축하한 뒤(party) 메모를 적는다(memo).
   const [justLeft, setJustLeft] = useState<{
     id: number;
     at: number;
-    tracing: boolean;
+    stage: "trace" | "party" | "memo";
   }>();
   const [memo, setMemo] = useState("");
+  // 忍을 다 그렸을 때 잠깐 보여 주는 말
+  const [toast, setToast] = useState<string>();
   // 삭제나 메모 수정을 묻는 팝업. 팝업에서 난 문제는 팝업 안에 보여 준다.
   const [dialog, setDialog] = useState<{
     kind: "delete" | "memo";
     entry: Entry;
   }>();
   const [dialogProblem, setDialogProblem] = useState<DialogProblem>();
+  const memoTitleId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
   const leaveRef = useRef<HTMLButtonElement>(null);
@@ -117,11 +116,12 @@ export function RecordPanel({
   // 서버에서 기록을 새로 불러왔으면 그 값을 따른다.
   const entries = loaded.loadId === loadId ? loaded.entries : serverEntries;
   const total = entries.length;
+  const medal = medalAt(total);
   // 다시 로그인하거나 기록을 새로 불러왔으면 지난 안내는 지운다.
   const problem = noted?.loadId === loadId ? noted.problem : undefined;
 
   const reload = useCallback(async () => {
-    // 저장하거나 취소하고 있으면 끝난 뒤에 다시 불러온다.
+    // 저장하거나 지우고 있으면 끝난 뒤에 다시 불러온다.
     if (busyRef.current) return;
     const request = ++requestRef.current;
     const result = await loadRecords(userId);
@@ -177,8 +177,8 @@ export function RecordPanel({
 
   // "참았다"와 메모 칸은 같은 자리에서 서로 바뀐다.
   // 누른 버튼이 사라져 키보드 위치를 잃었으면 새로 나온 것으로 옮긴다.
-  // 따라 그리는 동안에는 그 창이 키보드 위치를 갖고 있다.
-  const openId = justLeft?.tracing ? undefined : justLeft?.id;
+  // 따라 그리거나 축하하는 동안에는 그 창이 키보드 위치를 갖고 있다.
+  const openId = justLeft?.stage === "memo" ? justLeft.id : undefined;
   const lastOpenIdRef = useRef(openId);
   useLayoutEffect(() => {
     if (lastOpenIdRef.current === openId) return;
@@ -217,13 +217,15 @@ export function RecordPanel({
   };
   const change = (next: Entry[]) => setLoaded({ loadId, entries: next });
 
-  async function leave() {
+  // first는 메모 칸에 미리 채워 둘 말이다. 저장은 "완료"를 눌러야 한다.
+  async function leave(first: string) {
     const result = await addRecord(userId);
     end();
 
     if (result.status === "saved") {
       change([result.entry, ...entries]);
-      setJustLeft({ id: result.entry.id, at: Date.now(), tracing: true });
+      setJustLeft({ id: result.entry.id, at: Date.now(), stage: "trace" });
+      setMemo(first);
       memoDoubtfulRef.current = false;
       ignoreFor(APPEAR_MS);
       // 새 기록은 맨 위에 생긴다.
@@ -236,19 +238,31 @@ export function RecordPanel({
     }
   }
 
-  function submit() {
+  function submit(first = "") {
     if (ignored() || justLeft) return;
     ignoreFor(DOUBLE_TAP_MS);
     begin("saving");
-    void leave();
+    void leave(first);
   }
 
-  // 다 그렸거나 "넘기기"를 눌렀다. 기록은 이미 남아 있어 저장할 것은 없다.
-  function finishTracing() {
-    if (ignored() || !justLeft) return;
-    // 누른 자리에 메모 칸의 버튼이 나온다.
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(undefined), TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  function goTo(stage: "party" | "memo") {
+    if (!justLeft) return;
+    // 누른 자리에 다음 화면의 버튼이 나온다.
     ignoreFor(APPEAR_MS);
-    setJustLeft({ ...justLeft, tracing: false });
+    setJustLeft({ ...justLeft, stage });
+  }
+
+  // 다 그렸거나(drawn) 넘겼다. 기록은 이미 남아 있어 저장할 것은 없다.
+  function finishTracing(drawn: boolean) {
+    if (medal) return goTo("party");
+    goTo("memo");
+    if (drawn) setToast(`오늘도 잘 참았다! 벌써 ${total}번째예요`);
   }
 
   function close() {
@@ -265,7 +279,7 @@ export function RecordPanel({
     const text = memo.trim() || null;
     if (!text && !memoDoubtfulRef.current) {
       close();
-      // 취소됐는지 모르는 채로 끝냈으면 기록을 다시 확인한다.
+      // 삭제됐는지 모르는 기록이 있으면 다시 확인한다.
       if (doubtfulRef.current) void reload();
       return;
     }
@@ -287,33 +301,18 @@ export function RecordPanel({
       reopen();
     } else {
       if (result.status === "unknown") memoDoubtfulRef.current = true;
-      // 글자가 크면 "저장하고 있어요"가 있던 자리에 "취소"가 온다.
       ignoreFor(APPEAR_MS);
       setNoted({ loadId, problem: `memo-${result.status}` });
     }
   }
 
-  // 남긴 직후의 "취소"는 잘못 누른 것을 되돌리는 일이라 묻지 않고 바로 지운다.
-  // 남긴 지 얼마가 지났든 취소할 수 있다.
-  async function cancel() {
+  // X는 메모를 적지 않고 닫는 것이다. 기록은 남는다. 잘못 남긴 기록은 타임라인에서 삭제한다.
+  function dismiss() {
     if (ignored() || !justLeft) return;
-    const { id } = justLeft;
-    begin("cancelling");
-    const result = await deleteRecord(userId, id);
-    end();
-
-    if (result.status === "deleted") {
-      doubtfulRef.current = false;
-      change(entries.filter((e) => e.id !== id));
-      close();
-      void reload();
-    } else if (result.status === "other-user") {
-      reopen();
-    } else {
-      if (result.status === "unknown") doubtfulRef.current = true;
-      ignoreFor(APPEAR_MS);
-      setNoted({ loadId, problem: `cancel-${result.status}` });
-    }
+    const doubtful = doubtfulRef.current || memoDoubtfulRef.current;
+    close();
+    // 됐는지 모르는 것이 있으면 다시 불러와 확인한다.
+    if (doubtful) void reload();
   }
 
   function openDialog(kind: "delete" | "memo", entry: Entry) {
@@ -384,13 +383,21 @@ export function RecordPanel({
         if (event.repeat && event.key === "Enter") event.preventDefault();
       }}
     >
+      <Header total={total} />
+
       <div role="status">
         {total === 0 ? (
-          <p>아직 기록이 없어요. 참아 낸 순간을 첫 기록으로 남겨 보세요.</p>
+          <p className="text-2xl font-bold">아직 기록이 없어요</p>
         ) : (
           <p className="text-2xl font-bold">지금까지 총 {total}번 참았어요</p>
         )}
       </div>
+
+      <Sages start={serverEntries.length} />
+
+      {total === 0 && (
+        <FirstNudge disabled={busy !== undefined} onPick={submit} />
+      )}
 
       <Timeline
         entries={entries}
@@ -426,96 +433,112 @@ export function RecordPanel({
         />
       )}
 
-      {justLeft?.tracing && <TraceDialog onDone={finishTracing} />}
+      {justLeft?.stage === "trace" && (
+        <TraceDialog
+          onDone={() => finishTracing(true)}
+          onSkip={() => ignored() || finishTracing(false)}
+        />
+      )}
+      {justLeft?.stage === "party" && medal && (
+        <Celebration
+          medal={medal}
+          onClose={() => ignored() || goTo("memo")}
+        />
+      )}
 
       {/* 기록이 많아도 바로 누를 수 있게 화면 아래에 붙여 둔다. */}
-      <div
-        data-bar
-        className="sticky bottom-0 -mx-6 mt-auto flex max-h-dvh flex-col gap-3 overflow-y-auto border-t border-gray-300 bg-background px-6 py-4 dark:border-gray-700"
-      >
-        <p role="alert" className="text-red-600 empty:hidden dark:text-red-400">
-          {problem && MESSAGES[problem]}
-        </p>
-        {(problem === "unknown" || problem === "reload") && (
-          <div className="flex flex-col items-start gap-3">
-            <RetryButton label="다시 불러오기" onRetry={reload} />
-          </div>
-        )}
-        {problem && LOGGED_OUT.includes(problem) && (
-          <Link
-            href="/login"
-            onClick={(event) => {
-              if (justLeft) return; // 적던 메모를 이어서 쓸 수 있게 남겨 둔다
-              event.preventDefault();
-              reopen();
-            }}
-            className="self-start rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40"
-          >
-            로그인하기
-          </Link>
-        )}
+      <div data-bar className="sticky bottom-0 z-10 -mx-6 mt-auto">
+        <div
+          role="status"
+          className="pointer-events-none absolute inset-x-6 bottom-full mb-3 flex justify-center"
+        >
+          {toast && (
+            <p className="rounded-full bg-foreground px-4 py-2 text-center text-background shadow-lg transition duration-300 motion-reduce:transition-none starting:translate-y-2 starting:opacity-0">
+              {toast}
+            </p>
+          )}
+        </div>
+        <div className="flex max-h-dvh flex-col gap-3 overflow-y-auto border-t border-gray-300 bg-background px-6 py-4 dark:border-gray-700">
+          <p role="alert" className="text-red-600 empty:hidden dark:text-red-400">
+            {problem && MESSAGES[problem]}
+          </p>
+          {(problem === "unknown" || problem === "reload") && (
+            <div className="flex flex-col items-start gap-3">
+              <RetryButton label="다시 불러오기" onRetry={reload} />
+            </div>
+          )}
+          {problem && LOGGED_OUT.includes(problem) && (
+            <Link
+              href="/login"
+              onClick={(event) => {
+                if (justLeft) return; // 적던 메모를 이어서 쓸 수 있게 남겨 둔다
+                event.preventDefault();
+                reopen();
+              }}
+              className="self-start rounded border border-gray-500 px-3 py-2 outline-blue-600 hover:bg-gray-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-gray-500/40"
+            >
+              로그인하기
+            </Link>
+          )}
 
-        {justLeft ? (
-          <form
-            ref={formRef}
-            tabIndex={-1}
-            aria-label="방금 남긴 기록"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void finish();
-            }}
-            className="flex flex-col gap-3 outline-none"
-          >
-            <label className="flex flex-col gap-1">
-              <span className="flex justify-between">
-                메모 (선택)
-                <span aria-hidden="true">
-                  {/* 한글은 조합하는 동안 한 글자 더 들어왔다가 잘린다. */}
-                  {Math.min(memo.length, MEMO_MAX)}/{MEMO_MAX}
+          {justLeft ? (
+            <form
+              ref={formRef}
+              tabIndex={-1}
+              aria-labelledby={memoTitleId}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void finish();
+              }}
+              className="flex flex-col gap-3 outline-none"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 id={memoTitleId} className="text-lg font-bold">
+                  메모 작성
+                </h2>
+                <CloseButton disabled={busy !== undefined} onClick={dismiss} />
+              </div>
+              <label className="flex flex-col gap-1">
+                <span className="flex justify-between">
+                  메모 (선택)
+                  <span aria-hidden="true">
+                    {/* 한글은 조합하는 동안 한 글자 더 들어왔다가 잘린다. */}
+                    {Math.min(memo.length, MEMO_MAX)}/{MEMO_MAX}
+                  </span>
                 </span>
-              </span>
-              <input
-                ref={memoRef}
-                value={memo}
-                onChange={(event) => setMemo(event.target.value)}
-                readOnly={busy !== undefined}
-                maxLength={MEMO_MAX}
-                autoComplete="off"
-                placeholder="ex. 영상 대신 일찍 잤어요"
-                className="rounded border border-gray-500 px-3 py-2 outline-blue-600 placeholder:text-gray-500 focus-visible:outline-2 focus-visible:outline-offset-2 dark:placeholder:text-gray-400"
-              />
-            </label>
-            <div className="flex flex-wrap gap-2">
+                <input
+                  ref={memoRef}
+                  value={memo}
+                  onChange={(event) => setMemo(event.target.value)}
+                  readOnly={busy !== undefined}
+                  maxLength={MEMO_MAX}
+                  autoComplete="off"
+                  placeholder="ex. 영상 대신 일찍 잤어요"
+                  className="rounded border border-gray-500 px-3 py-2 outline-blue-600 placeholder:text-gray-500 focus-visible:outline-2 focus-visible:outline-offset-2 dark:placeholder:text-gray-400"
+                />
+              </label>
               <button
                 type="submit"
                 aria-disabled={busy !== undefined}
-                className={`flex-1 ${SMALL_BUTTON}`}
+                className={MAIN_BUTTON}
               >
                 {busy === "memo" ? "저장하고 있어요" : "완료"}
               </button>
+            </form>
+          ) : (
+            // form에 넣으면 화면이 다 준비되기 전에 누른 것도 놓치지 않는다.
+            <form action={() => submit()}>
               <button
-                type="button"
-                aria-disabled={busy !== undefined}
-                onClick={cancel}
-                className={`flex-1 ${SMALL_BUTTON}`}
+                ref={leaveRef}
+                type="submit"
+                aria-disabled={busy === "saving"}
+                className={MAIN_BUTTON}
               >
-                {busy === "cancelling" ? "취소하고 있어요" : "취소"}
+                {busy === "saving" ? "남기고 있어요" : "참았다"}
               </button>
-            </div>
-          </form>
-        ) : (
-          // form에 넣으면 화면이 다 준비되기 전에 누른 것도 놓치지 않는다.
-          <form action={submit}>
-            <button
-              ref={leaveRef}
-              type="submit"
-              aria-disabled={busy === "saving"}
-              className="w-full cursor-pointer rounded bg-blue-600 px-3 py-3 font-bold text-white outline-blue-600 hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 active:bg-blue-900 aria-disabled:cursor-default aria-disabled:bg-gray-500"
-            >
-              {busy === "saving" ? "남기고 있어요" : "참았다"}
-            </button>
-          </form>
-        )}
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

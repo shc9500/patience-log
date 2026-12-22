@@ -74,7 +74,7 @@ export async function signup(
     password,
     options: {
       ...(emailRedirectTo && { emailRedirectTo }),
-      // 약관에 운영자 열람이 들어 있다. 계정이 생길 때 DB가 이 값을 읽어 동의한 시각을 남긴다(create_profile_on_signup).
+      // 약관에서 운영자 열람을 알린다(terms.tsx). 계정이 생길 때 DB가 이 값을 읽어 동의한 시각을 남긴다(create_profile_on_signup).
       data: { allow_operator_view: true },
     },
   });
