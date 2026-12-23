@@ -16,7 +16,7 @@ export function normalizeEmail(value: string) {
 }
 
 // 한/영 전환을 잊고 쓴 글자. 이어서 써도 맞는 이메일이 될 수 없다.
-export function hasNonEnglish(value: string) {
+function hasNonEnglish(value: string) {
   return /[^\x00-\x7F]/.test(value);
 }
 

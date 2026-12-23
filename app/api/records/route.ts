@@ -111,7 +111,7 @@ export async function PATCH(request: NextRequest) {
   return reply({ status: update.data.length > 0 ? "memo-saved" : "gone" });
 }
 
-// 기록 하나를 삭제한다. 남긴 직후의 "취소"도 이것을 쓴다.
+// 기록 하나를 삭제한다.
 export async function DELETE(request: NextRequest) {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
